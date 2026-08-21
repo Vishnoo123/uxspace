@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommits"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["before 6am on monday"],
+  "labels": ["dependencies"],
+  "enabledManagers": ["gradle", "github-actions", "git-submodules", "cargo"],
+  "git-submodules": { "enabled": true },
+  "packageRules": [
+    {
+      "description": "Group the Android toolchain so AGP and Kotlin move together.",
+      "matchPackagePatterns": ["^com\\.android", "^org\\.jetbrains\\.kotlin"],
+      "groupName": "android toolchain"
+    },
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "non-major dependencies"
+    }
+  ],
+  "vulnerabilityAlerts": { "labels": ["security"], "schedule": ["at any time"] }
+}

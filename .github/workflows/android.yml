@@ -1,0 +1,98 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly, so SDK, NDK and toolchain drift surface without a commit.
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: assemble debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The viture-v2 driver is a submodule and is built from source.
+          submodules: recursive
+
+      # Verifies the wrapper JAR against the published checksums before it runs.
+      - uses: gradle/actions/wrapper-validation@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install the pinned NDK and CMake
+        run: sdkmanager --install "ndk;30.0.14904198" "cmake;4.1.2"
+
+      - name: Install the Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Builds libviture_v2.so from the submodule and then the APK around it.
+      # There is no proprietary SDK to fetch — that is the point of this fork.
+      - name: Assemble
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Verify the APK carries the open driver
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libviture_v2.so'
+          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libglasses_bridge.so'
+          if unzip -l "$apk" | grep -q 'libglasses\.so'; then
+            echo "proprietary libglasses.so present — this fork should not ship it"
+            exit 1
+          fi
+          echo "APK contains the open driver and no vendor SDK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uxspace-debug-apk
+          path: Android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+
+  lint:
+    name: Android lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager --install "ndk;30.0.14904198" "cmake;4.1.2"
+      - run: rustup target add aarch64-linux-android
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :app:lintDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lint-report
+          path: Android/app/build/reports/lint-results-debug.html
+          retention-days: 14

@@ -31,3 +31,6 @@ history.db
 history.db-shm
 history.db-wal
 f02aa61-build/
+
+# Built from the viture-v2 submodule, not checked in.
+glasses/src/main/jniLibs/

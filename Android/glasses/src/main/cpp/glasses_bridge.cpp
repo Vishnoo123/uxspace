@@ -1,367 +1,313 @@
-// JNI bridge between UxSpace and the native VITURE SDK (libglasses.so).
+// JNI bridge between UxSpace and the open viture-v2 driver.
 //
-// Mirrors the lifecycle of the official VITURE Android demo, trimmed to what UxSpace needs
-// for head tracking: device lifecycle, IMU/Carina pose, and native-DOF capability. Camera
-// support is intentionally omitted.
+// This replaces the bridge to VITURE's proprietary libglasses.so. The Kotlin
+// side (NativeGlasses, HeadTracking, everything above them) is untouched — only
+// what sits under it changed, from a closed binary to a Rust driver that speaks
+// the Gen2 wire protocol directly.
+//
+// What that buys: no developer-access request, no vendored .so, and the driver
+// works on any device whose product id speaks protocol V2.
+//
+// What it does not cover: Carina (VIO / 6DOF, i.e. Luma Ultra). Those entry
+// points stay present so the Kotlin side keeps linking, but they report "not
+// supported". Gen2 devices such as the Pro 2 do not have native DOF anyway —
+// the device itself reports that, and the driver confirms it.
+
 #include <jni.h>
-#include <android/log.h>
+
 #include <atomic>
-#include <mutex>
-#include <thread>
-#include <chrono>
 #include <cstring>
 
-#include "viture_version.h"
-#include "viture_glasses_provider.h"
-#include "viture_device.h"
-#include "viture_device_carina.h"
-#include "viture_protocol_public.h"
+extern "C" {
 
-#define LOG_TAG "UxSpace/Native"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+// ---- viture-v2 C ABI -------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Shared state
-// ---------------------------------------------------------------------------
+typedef struct XrTracker XrTracker;
 
-static XRDeviceProviderHandle g_handle = nullptr;
-static int                    g_pid    = -1;
-static int                    g_fd     = -1;
+typedef struct {
+    float head_q[4];
+    float predicted_q[4];
+    float cursor_x;
+    float cursor_y;
+    uint32_t cursor_valid;
+    uint64_t head_samples;
+    uint64_t phone_samples;
+} XrState;
 
-// Serialises the device-handle lifecycle. The JNI lifecycle methods can be reached from more
-// than one tracking thread — e.g. an old HeadTracking tearing down on its worker while a new
-// one (after a reconnect) runs create() on another. Without this lock two threads could call
-// xr_device_provider_destroy() on the same g_handle and double-free it, which aborts the
-// whole process via Scudo. Pose/state getters use their own locks and never take this one,
-// so the 120 Hz poll path is unaffected.
-static std::mutex g_lifecycle_mtx;
+XrTracker *xr_open(int fd, unsigned int rate_hz);
+void xr_close(XrTracker *t);
+void xr_set_phone_quat(XrTracker *t, float w, float x, float y, float z);
+void xr_recentre(XrTracker *t);
+void xr_set_lookahead_ms(XrTracker *t, float ms);
+void xr_set_distance(XrTracker *t, float distance);
+int xr_state(XrTracker *t, XrState *out);
+int xr_pose7(XrTracker *t, float *out);
+int xr_pose_fresh(XrTracker *t);
+int xr_brightness(XrTracker *t);
+int xr_volume(XrTracker *t);
+int xr_display_mode(XrTracker *t);
+int xr_firmware(XrTracker *t, unsigned char *out, size_t cap);
 
-struct PoseState {
-    std::mutex mtx;
-    float data[7] = {};    // Gen1/Gen2: [roll,pitch,yaw,qw,qx,qy,qz]
-                           // Carina:    [px,py,pz,qw,qx,qy,qz]
-    bool fresh = false;
-    int pose_status = 1;   // 0=stable, 1=unstable (Carina only)
+} // extern "C"
+
+namespace {
+
+/// Everything the bridge remembers between calls. `create` only records the
+/// descriptor; the device is opened in `openImu`, which is where the Kotlin
+/// lifecycle actually wants the stream to start.
+struct Bridge {
+    std::atomic<XrTracker *> tracker{nullptr};
+    int fd = -1;
+    int pid = 0;
+    /// Pose reporting rate. Pose tops out at 240 Hz on Gen2 hardware.
+    unsigned int rate_hz = 240;
 };
-static PoseState g_pose;
 
-struct DeviceState {
-    std::mutex mtx;
-    int brightness = -1;
-    int volume     = -1;
-    int film       = -1;
-};
-static DeviceState g_dev;
+Bridge g;
 
-static std::atomic<bool> g_poll_running{false};
-static std::thread g_poll_thread;
-
-// ---------------------------------------------------------------------------
-// SDK callbacks
-// ---------------------------------------------------------------------------
-
-static void state_cb(int id, int value) {
-    {
-        std::lock_guard<std::mutex> lk(g_dev.mtx);
-        switch (id) {
-            case VITURE_CALLBACK_ID_BRIGHTNESS:          g_dev.brightness = value; break;
-            case VITURE_CALLBACK_ID_VOLUME:              g_dev.volume     = value; break;
-            case VITURE_CALLBACK_ID_ELECTROCHROMIC_FILM: g_dev.film       = value; break;
-            default: break;
-        }
+jfloatArray make_pose_array(JNIEnv *env, const float *values) {
+    jfloatArray arr = env->NewFloatArray(7);
+    if (arr != nullptr) {
+        env->SetFloatArrayRegion(arr, 0, 7, values);
     }
-    LOGI("state_cb id=%d value=%d", id, value);
+    return arr;
 }
 
-static void imu_pose_cb(float* data, uint64_t /*ts*/) {
-    std::lock_guard<std::mutex> lk(g_pose.mtx);
-    memcpy(g_pose.data, data, 7 * sizeof(float));
-    g_pose.fresh = true;
-}
-
-static void carina_poll_fn() {
-    float pose[7] = {};
-    while (g_poll_running) {
-        int status = 1;
-        if (g_handle &&
-            xr_device_provider_get_gl_pose_carina(g_handle, pose, 0.0, &status)
-                == VITURE_GLASSES_SUCCESS) {
-            std::lock_guard<std::mutex> lk(g_pose.mtx);
-            memcpy(g_pose.data, pose, 7 * sizeof(float));
-            g_pose.pose_status = status;
-            g_pose.fresh       = true;
-        }
-        std::this_thread::sleep_for(std::chrono::microseconds(8333));  // ~120 Hz
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-static void reset_pose_state() {
-    std::lock_guard<std::mutex> lk(g_pose.mtx);
-    memset(g_pose.data, 0, sizeof(g_pose.data));
-    g_pose.fresh       = false;
-    g_pose.pose_status = 1;
-}
-
-static void reset_dev_state() {
-    std::lock_guard<std::mutex> lk(g_dev.mtx);
-    g_dev.brightness = g_dev.volume = g_dev.film = -1;
-}
-
-// Read brightness/volume/film from the device. Must be called after xr_device_provider_start.
-static void read_initial_dev_state() {
-    int bri = xr_device_provider_get_brightness_level(g_handle);
-    int vol = xr_device_provider_get_volume_level(g_handle);
-    float film_v = 0.0f;
-    int film_err = xr_device_provider_get_film_mode(g_handle, &film_v);
-    std::lock_guard<std::mutex> lk(g_dev.mtx);
-    if (bri >= 0) g_dev.brightness = bri;
-    if (vol >= 0) g_dev.volume     = vol;
-    if (film_err == VITURE_GLASSES_SUCCESS)
-        g_dev.film = static_cast<int>(film_v + 0.5f);
-}
-
-// Tear down the SDK handle. The caller must hold g_lifecycle_mtx. Nulling g_handle before
-// returning makes a second teardown a safe no-op rather than a double-free.
-static void destroy_handle_locked() {
-    if (g_handle) {
-        xr_device_provider_destroy(g_handle);
-        g_handle = nullptr;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// JNI — all methods of com.uxspace.glasses.NativeGlasses
-// ---------------------------------------------------------------------------
+} // namespace
 
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_uxspace_glasses_NativeGlasses_getVersion(JNIEnv* env, jobject) {
-    const char* v = GetVersionString();
-    LOGI("libglasses version: %s", v ? v : "(null)");
-    return env->NewStringUTF(v ? v : "");
+Java_com_uxspace_glasses_NativeGlasses_getVersion(JNIEnv *env, jobject) {
+    unsigned char buf[64] = {0};
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t != nullptr && xr_firmware(t, buf, sizeof(buf)) > 0) {
+        return env->NewStringUTF(reinterpret_cast<const char *>(buf));
+    }
+    return env->NewStringUTF("viture-v2 (open driver)");
 }
 
+// ---- Lifecycle -------------------------------------------------------------
+
 JNIEXPORT jboolean JNICALL
-Java_com_uxspace_glasses_NativeGlasses_create(JNIEnv*, jobject, jint pid, jint fd) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    destroy_handle_locked();
-    reset_pose_state();
-    reset_dev_state();
-    g_handle = xr_device_provider_create(pid, fd);
-    if (!g_handle) { LOGE("create failed pid=0x%04x fd=%d", pid, fd); return JNI_FALSE; }
-    g_pid = pid;
-    g_fd  = fd;
-    LOGI("create ok pid=0x%04x fd=%d", pid, fd);
+Java_com_uxspace_glasses_NativeGlasses_create(JNIEnv *, jobject, jint pid, jint fd) {
+    if (fd < 0) {
+        return JNI_FALSE;
+    }
+    g.fd = fd;
+    g.pid = pid;
     return JNI_TRUE;
 }
 
 JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_getDeviceType(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return -1;
-    return xr_device_provider_get_device_type(g_handle);
+Java_com_uxspace_glasses_NativeGlasses_getDeviceType(JNIEnv *, jobject) {
+    // -1 marks Gen1/Gen2 hardware; 2 would be Carina, which this bridge does
+    // not serve.
+    return -1;
 }
 
 JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_registerStateCallback(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    return xr_device_provider_register_state_callback(g_handle, state_cb);
+Java_com_uxspace_glasses_NativeGlasses_registerStateCallback(JNIEnv *, jobject) {
+    // Brightness and volume are read once when the device opens; there is no
+    // asynchronous state channel to subscribe to yet.
+    return 0;
 }
 
 JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_initialize(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    int r = xr_device_provider_initialize(g_handle, nullptr, nullptr);
-    if (r != VITURE_GLASSES_SUCCESS) LOGE("initialize failed: %d", r);
-    return r;
+Java_com_uxspace_glasses_NativeGlasses_initialize(JNIEnv *, jobject) {
+    // The wire protocol has no handshake — a captured SDK session sends nothing
+    // on the endpoint until the stream is switched on.
+    return g.fd >= 0 ? 0 : -1;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_start(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    int r = xr_device_provider_start(g_handle);
-    if (r != VITURE_GLASSES_SUCCESS) { LOGE("start failed: %d", r); return r; }
-    read_initial_dev_state();
-    return r;
+JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_start(JNIEnv *, jobject) {
+    return 0;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_stop(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    return xr_device_provider_stop(g_handle);
+JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_stop(JNIEnv *, jobject) {
+    return 0;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_shutdown(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    return xr_device_provider_shutdown(g_handle);
+JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_shutdown(JNIEnv *, jobject) {
+    return 0;
 }
 
-JNIEXPORT void JNICALL
-Java_com_uxspace_glasses_NativeGlasses_destroy(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    destroy_handle_locked();
+JNIEXPORT void JNICALL Java_com_uxspace_glasses_NativeGlasses_destroy(JNIEnv *, jobject) {
+    XrTracker *t = g.tracker.exchange(nullptr, std::memory_order_acq_rel);
+    if (t != nullptr) {
+        xr_close(t);
+    }
+    g.fd = -1;
 }
 
-// Gen1/Gen2: register the pose callback and open the IMU at the high sample rate.
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_openImu(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    xr_device_provider_register_imu_pose_callback(g_handle, imu_pose_cb);
-    int r = xr_device_provider_open_imu(g_handle, VITURE_IMU_MODE_POSE, VITURE_IMU_FREQUENCY_HIGH);
-    if (r != VITURE_GLASSES_SUCCESS) LOGE("openImu failed: %d", r);
-    return r;
+// ---- Gen1/Gen2 head tracking ----------------------------------------------
+
+JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_openImu(JNIEnv *, jobject) {
+    if (g.tracker.load(std::memory_order_acquire) != nullptr) {
+        return 0; // already streaming
+    }
+    if (g.fd < 0) {
+        return -1;
+    }
+    XrTracker *t = xr_open(g.fd, g.rate_hz);
+    if (t == nullptr) {
+        return -1;
+    }
+    g.tracker.store(t, std::memory_order_release);
+    return 0;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_closeImu(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    return xr_device_provider_close_imu(g_handle, VITURE_IMU_MODE_POSE);
+JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_closeImu(JNIEnv *, jobject) {
+    XrTracker *t = g.tracker.exchange(nullptr, std::memory_order_acq_rel);
+    if (t != nullptr) {
+        xr_close(t);
+    }
+    return 0;
 }
 
-// Capability query: true if the product does head tracking on the glasses themselves.
-// Operates on the product id, so it can be called before create().
-JNIEXPORT jboolean JNICALL
-Java_com_uxspace_glasses_NativeGlasses_isProductSupportNativeDof(JNIEnv*, jobject, jint pid) {
-    return xr_device_provider_is_product_support_native_dof(pid) ? JNI_TRUE : JNI_FALSE;
-}
-
-// Switch a native-DOF device into native mode for on-device 3DOF tracking.
-JNIEXPORT void JNICALL
-Java_com_uxspace_glasses_NativeGlasses_setupNativeDofDevice(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return;
-    int rc = xr_device_provider_native_set_mode(g_handle, 1);
-    if (rc != VITURE_GLASSES_SUCCESS) LOGE("native_set_mode(1) failed: %d", rc);
-
-    rc = xr_device_provider_native_set_display_mode(
-        g_handle, VITURE_NATIVE_DISPLAY_MODE_1920_1200_60HZ);
-    if (rc != VITURE_GLASSES_SUCCESS) LOGE("native_set_display_mode failed: %d", rc);
-
-    rc = xr_device_provider_native_set_dof(g_handle, VITURE_NATIVE_DOF_3);
-    if (rc != VITURE_GLASSES_SUCCESS) LOGE("native_set_dof failed: %d", rc);
-
-    rc = xr_device_provider_native_recenter_dof(g_handle);
-    if (rc != VITURE_GLASSES_SUCCESS) LOGE("native_recenter_dof failed: %d", rc);
-}
-
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_nativeRecenterDof(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    return xr_device_provider_native_recenter_dof(g_handle);
-}
-
-// Carina: must be called after create and before initialize.
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_setDofTypeCarina(JNIEnv*, jobject, jboolean is6dof) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    return xr_device_provider_set_dof_type_carina(g_handle, is6dof ? 1 : 0);
-}
-
-JNIEXPORT void JNICALL
-Java_com_uxspace_glasses_NativeGlasses_startCarinaPollThread(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (g_poll_running) return;
-    g_poll_running = true;
-    g_poll_thread  = std::thread(carina_poll_fn);
-}
-
-JNIEXPORT void JNICALL
-Java_com_uxspace_glasses_NativeGlasses_stopCarinaPollThread(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_poll_running) return;
-    g_poll_running = false;
-    if (g_poll_thread.joinable()) g_poll_thread.join();
-}
+// ---- Native DOF ------------------------------------------------------------
 
 JNIEXPORT jboolean JNICALL
-Java_com_uxspace_glasses_NativeGlasses_carinaStopForModeSwitch(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (g_poll_running) {
-        g_poll_running = false;
-        if (g_poll_thread.joinable()) g_poll_thread.join();
-    }
-    destroy_handle_locked();
-    reset_pose_state();
-    reset_dev_state();
-    return JNI_TRUE;
+Java_com_uxspace_glasses_NativeGlasses_isProductSupportNativeDof(JNIEnv *, jobject, jint) {
+    // Gen2 glasses fuse nothing on board — the host does the tracking. The
+    // vendor SDK answers the same for a Pro 2.
+    return JNI_FALSE;
 }
 
-// Carina: SDK-level yaw + position reset — relocates the coordinate frame to the user.
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_setupNativeDofDevice(JNIEnv *, jobject) {}
+
 JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_resetOriginCarina(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    float pose[7];
-    {
-        std::lock_guard<std::mutex> pl(g_pose.mtx);
-        memcpy(pose, g_pose.data, sizeof(pose));
+Java_com_uxspace_glasses_NativeGlasses_nativeRecenterDof(JNIEnv *, jobject) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t == nullptr) {
+        return -1;
     }
-    return xr_device_provider_reset_origin_carina(g_handle, pose);
+    xr_recentre(t);
+    return 0;
 }
 
-// Carina: full VIO re-initialisation.
+// ---- Carina: present so linking succeeds, not supported --------------------
+
 JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_resetPoseCarina(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_lifecycle_mtx);
-    if (!g_handle) return VITURE_GLASSES_ERROR_INVALID_PARAM;
-    return xr_device_provider_reset_pose_carina(g_handle);
+Java_com_uxspace_glasses_NativeGlasses_setDofTypeCarina(JNIEnv *, jobject, jboolean) {
+    return -1;
 }
 
-// Returns 7 floats: [roll,pitch,yaw,qw,qx,qy,qz] (Gen1/2) or [px,py,pz,qw,qx,qy,qz] (Carina).
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_startCarinaPollThread(JNIEnv *, jobject) {}
+
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_stopCarinaPollThread(JNIEnv *, jobject) {}
+
+JNIEXPORT jboolean JNICALL
+Java_com_uxspace_glasses_NativeGlasses_carinaStopForModeSwitch(JNIEnv *, jobject) {
+    return JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_resetOriginCarina(JNIEnv *, jobject) {
+    return -1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_resetPoseCarina(JNIEnv *, jobject) {
+    return -1;
+}
+
+// ---- Pose ------------------------------------------------------------------
+
 JNIEXPORT jfloatArray JNICALL
-Java_com_uxspace_glasses_NativeGlasses_getPose(JNIEnv* env, jobject) {
-    jfloatArray arr = env->NewFloatArray(7);
-    std::lock_guard<std::mutex> lk(g_pose.mtx);
-    env->SetFloatArrayRegion(arr, 0, 7, g_pose.data);
+Java_com_uxspace_glasses_NativeGlasses_getPose(JNIEnv *env, jobject) {
+    float pose[7] = {0, 0, 0, 1, 0, 0, 0};
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t != nullptr) {
+        xr_pose7(t, pose);
+    }
+    return make_pose_array(env, pose);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_uxspace_glasses_NativeGlasses_isPoseFresh(JNIEnv *, jobject) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    return (t != nullptr && xr_pose_fresh(t)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getPoseStatus(JNIEnv *, jobject) {
+    return 0; // Carina-only notion of stability; always "stable" here.
+}
+
+// ---- Cached device state ---------------------------------------------------
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getBrightness(JNIEnv *, jobject) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    return t != nullptr ? xr_brightness(t) : -1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getVolume(JNIEnv *, jobject) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    return t != nullptr ? xr_volume(t) : -1;
+}
+
+JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_getFilm(JNIEnv *, jobject) {
+    // Electrochromic film exists on the Luma models, not on the Pro 2. The
+    // device answers "not supported" and sends no command at all.
+    return -1;
+}
+
+// ---- Extras beyond the vendor bridge ---------------------------------------
+//
+// The phone as a pointer needs the phone's own orientation, which only the
+// Android side can read. These are additions, so nothing in the existing Kotlin
+// depends on them yet.
+
+JNIEXPORT void JNICALL Java_com_uxspace_glasses_NativeGlasses_setPhoneQuat(
+    JNIEnv *, jobject, jfloat w, jfloat x, jfloat y, jfloat z) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t != nullptr) {
+        xr_set_phone_quat(t, w, x, y, z);
+    }
+}
+
+/// Returns [head w,x,y,z, predicted w,x,y,z, cursor x,y, cursorValid,
+/// headSamples, phoneSamples] — one array so the render loop crosses JNI once.
+JNIEXPORT jfloatArray JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getXrState(JNIEnv *env, jobject) {
+    XrState s = {};
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t != nullptr) {
+        xr_state(t, &s);
+    }
+    float out[13] = {
+        s.head_q[0],      s.head_q[1],      s.head_q[2],      s.head_q[3],
+        s.predicted_q[0], s.predicted_q[1], s.predicted_q[2], s.predicted_q[3],
+        s.cursor_x,       s.cursor_y,       static_cast<float>(s.cursor_valid),
+        static_cast<float>(s.head_samples), static_cast<float>(s.phone_samples),
+    };
+    jfloatArray arr = env->NewFloatArray(13);
+    if (arr != nullptr) {
+        env->SetFloatArrayRegion(arr, 0, 13, out);
+    }
     return arr;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_uxspace_glasses_NativeGlasses_isPoseFresh(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_pose.mtx);
-    bool f = g_pose.fresh;
-    g_pose.fresh = false;
-    return f ? JNI_TRUE : JNI_FALSE;
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_setLookaheadMs(JNIEnv *, jobject, jfloat ms) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t != nullptr) {
+        xr_set_lookahead_ms(t, ms);
+    }
 }
 
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_getPoseStatus(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_pose.mtx);
-    return g_pose.pose_status;
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_setPointerDistance(JNIEnv *, jobject, jfloat d) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t != nullptr) {
+        xr_set_distance(t, d);
+    }
 }
 
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_getBrightness(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_dev.mtx);
-    return g_dev.brightness;
-}
-
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_getVolume(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_dev.mtx);
-    return g_dev.volume;
-}
-
-JNIEXPORT jint JNICALL
-Java_com_uxspace_glasses_NativeGlasses_getFilm(JNIEnv*, jobject) {
-    std::lock_guard<std::mutex> lk(g_dev.mtx);
-    return g_dev.film;
-}
-
-}  // extern "C"
+} // extern "C"

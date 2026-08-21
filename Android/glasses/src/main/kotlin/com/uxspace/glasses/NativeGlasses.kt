@@ -3,7 +3,8 @@ package com.uxspace.glasses
 /**
  * Kotlin side of the JNI bridge to the native VITURE SDK.
  *
- * Every method is implemented in `glasses_bridge.cpp` and forwards to `libglasses.so`. The
+ * Every method is implemented in `glasses_bridge.cpp`. This fork forwards to the open
+ * viture-v2 driver rather than VITURE's proprietary `libglasses.so`. The
  * library is loaded the first time this object is touched; do not reference it unless the
  * native build is wired up and the glasses are connected.
  *
@@ -75,6 +76,28 @@ object NativeGlasses {
     external fun getBrightness(): Int
     external fun getVolume(): Int
     external fun getFilm(): Int
+
+    // Phone as a pointer ------------------------------------------------------
+    //
+    // Additions of this fork. The glasses give the head, the phone gives the
+    // hand; the driver combines them, because a head-locked image needs the
+    // phone's orientation expressed in the head's frame.
+
+    /** Feed the phone orientation, e.g. from TYPE_GAME_ROTATION_VECTOR. */
+    external fun setPhoneQuat(w: Float, x: Float, y: Float, z: Float)
+
+    /**
+     * One snapshot for the render loop, 13 floats:
+     * `[headQ w,x,y,z, predictedQ w,x,y,z, cursorX, cursorY, cursorValid,
+     * headSamples, phoneSamples]`.
+     */
+    external fun getXrState(): FloatArray
+
+    /** How far ahead to extrapolate the head pose, in milliseconds. */
+    external fun setLookaheadMs(ms: Float)
+
+    /** Virtual screen distance; larger means a less sensitive pointer. */
+    external fun setPointerDistance(distance: Float)
 
     const val DEVICE_TYPE_CARINA: Int = 2
 }

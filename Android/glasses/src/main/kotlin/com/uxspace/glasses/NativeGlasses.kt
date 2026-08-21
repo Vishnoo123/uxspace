@@ -93,6 +93,16 @@ object NativeGlasses {
      */
     external fun getXrState(): FloatArray
 
+    /**
+     * Same snapshot, written into a caller-owned array of at least 13 floats.
+     * Returns the number written, or 0 when tracking is not running.
+     *
+     * Preferred over [getXrState] anywhere that runs at the pose or frame rate:
+     * allocating per sample puts garbage in the same heap the GL thread collects
+     * from, which is felt as micro-stutter rather than seen as cost.
+     */
+    external fun getXrStateInto(out: FloatArray): Int
+
     /** How far ahead to extrapolate the head pose, in milliseconds. */
     external fun setLookaheadMs(ms: Float)
 

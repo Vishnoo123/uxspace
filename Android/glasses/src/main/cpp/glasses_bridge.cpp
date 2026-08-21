@@ -13,6 +13,7 @@
 // supported". Gen2 devices such as the Pro 2 do not have native DOF anyway —
 // the device itself reports that, and the driver confirms it.
 
+#include <android/log.h>
 #include <jni.h>
 
 #include <atomic>
@@ -47,6 +48,7 @@ int xr_brightness(XrTracker *t);
 int xr_volume(XrTracker *t);
 int xr_display_mode(XrTracker *t);
 int xr_firmware(XrTracker *t, unsigned char *out, size_t cap);
+int xr_diag(XrTracker *t, long long *out);
 
 } // extern "C"
 
@@ -60,7 +62,7 @@ struct Bridge {
     int fd = -1;
     int pid = 0;
     /// Pose reporting rate. Pose tops out at 240 Hz on Gen2 hardware.
-    unsigned int rate_hz = 240;
+    unsigned int rate_hz = 120;
 };
 
 Bridge g;
@@ -72,6 +74,9 @@ jfloatArray make_pose_array(JNIEnv *env, const float *values) {
     }
     return arr;
 }
+
+#define BRIDGE_LOG(level, ...) \
+    __android_log_print(level, "UxSpace/Bridge", __VA_ARGS__)
 
 } // namespace
 
@@ -149,10 +154,16 @@ JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_openImu(JNIEnv *, 
     if (g.fd < 0) {
         return -1;
     }
+    BRIDGE_LOG(ANDROID_LOG_INFO, "openImu: xr_open(fd=%d, %u Hz)", g.fd, g.rate_hz);
     XrTracker *t = xr_open(g.fd, g.rate_hz);
     if (t == nullptr) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "openImu: xr_open failed for fd=%d", g.fd);
         return -1;
     }
+    unsigned char fw[64] = {0};
+    xr_firmware(t, fw, sizeof(fw));
+    BRIDGE_LOG(ANDROID_LOG_INFO, "openImu: tracker up, firmware='%s' brightness=%d",
+               reinterpret_cast<const char *>(fw), xr_brightness(t));
     g.tracker.store(t, std::memory_order_release);
     return 0;
 }
@@ -230,7 +241,22 @@ Java_com_uxspace_glasses_NativeGlasses_getPose(JNIEnv *env, jobject) {
 JNIEXPORT jboolean JNICALL
 Java_com_uxspace_glasses_NativeGlasses_isPoseFresh(JNIEnv *, jobject) {
     XrTracker *t = g.tracker.load(std::memory_order_acquire);
-    return (t != nullptr && xr_pose_fresh(t)) ? JNI_TRUE : JNI_FALSE;
+    if (t == nullptr) {
+        return JNI_FALSE;
+    }
+    // Report the driver's own counters now and then. A pose stream that never
+    // starts looks identical from Kotlin whether the reader thread died, the
+    // device sent nothing, or every event landed in the "unknown" bucket.
+    static std::atomic<int> ticks{0};
+    if ((ticks.fetch_add(1, std::memory_order_relaxed) % 200) == 0) {
+        long long d[5] = {0, 0, 0, 0, 0};
+        if (xr_diag(t, d) == 0) {
+            BRIDGE_LOG(ANDROID_LOG_INFO,
+                       "diag: head=%lld phone=%lld readerAlive=%lld errno=%lld other=%lld",
+                       d[0], d[1], d[2], d[3], d[4]);
+        }
+    }
+    return xr_pose_fresh(t) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
@@ -292,6 +318,31 @@ Java_com_uxspace_glasses_NativeGlasses_getXrState(JNIEnv *env, jobject) {
         env->SetFloatArrayRegion(arr, 0, 13, out);
     }
     return arr;
+}
+
+/// Fills a caller-owned array instead of allocating one. The polling path runs
+/// at the pose rate, so an allocation here is 120 objects a second landing in
+/// the same heap the GL thread collects from.
+///
+/// Returns the number of floats written, or 0 when there is no tracker.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getXrStateInto(JNIEnv *env, jobject, jfloatArray out) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t == nullptr || out == nullptr || env->GetArrayLength(out) < 13) {
+        return 0;
+    }
+    XrState s = {};
+    if (xr_state(t, &s) != 0) {
+        return 0;
+    }
+    const float values[13] = {
+        s.head_q[0],      s.head_q[1],      s.head_q[2],      s.head_q[3],
+        s.predicted_q[0], s.predicted_q[1], s.predicted_q[2], s.predicted_q[3],
+        s.cursor_x,       s.cursor_y,       static_cast<float>(s.cursor_valid),
+        static_cast<float>(s.head_samples), static_cast<float>(s.phone_samples),
+    };
+    env->SetFloatArrayRegion(out, 0, 13, values);
+    return 13;
 }
 
 JNIEXPORT void JNICALL

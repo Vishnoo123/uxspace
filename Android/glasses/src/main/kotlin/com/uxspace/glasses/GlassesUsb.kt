@@ -36,8 +36,17 @@ class GlassesUsb(
         }
     }
 
-    /** The connected VITURE glasses' USB device, or `null` if none is attached. */
-    fun find(): UsbDevice? = usbManager.deviceList.values.firstOrNull(::isVitureDevice)
+    /**
+     * The connected VITURE glasses' USB device, or `null` if none is attached.
+     *
+     * A model this build knows wins over an unknown one, so a familiar pair of
+     * glasses is still preferred when something else on the same vendor id is
+     * plugged in as well.
+     */
+    fun find(): UsbDevice? {
+        val candidates = usbManager.deviceList.values.filter(::isVitureDevice)
+        return candidates.firstOrNull(::isKnownModel) ?: candidates.firstOrNull()
+    }
 
     /**
      * Open [device], requesting USB permission if needed. The result is delivered to
@@ -98,17 +107,45 @@ class GlassesUsb(
         /** VITURE's USB vendor id. */
         private const val VITURE_VID = 0x35CA
 
-        /** Product ids across the One/Lite, Pro, Luma, Luma Ultra, and Beast lines. */
-        private val VITURE_PIDS = setOf(
+        /**
+         * Known glasses product ids, kept for documentation and for preferring a
+         * familiar model when several VITURE devices are attached.
+         *
+         * Not used as an allow-list. Upstream filtered on exactly this set, which
+         * silently rejected a Pro 2 XR (`0x1301`) even though the manifest's
+         * device filter matches on vendor id alone — the glasses were attached,
+         * the display worked, and head tracking stayed off with nothing but
+         * "no VITURE glasses found on USB" to go on. Every new model would have
+         * needed a code change to be recognised.
+         */
+        private val KNOWN_GLASSES_PIDS = setOf(
             0x1011, 0x1013, 0x1015, 0x1017, 0x101B, // Viture One / Lite
             0x1019, 0x101D,                         // Viture Pro
+            0x1301,                                 // Viture Pro 2 XR
             0x1121, 0x1131, 0x1141, 0x1151,         // Luma / Luma Pro
             0x1101, 0x1104,                         // Luma Ultra
             0x1201, 0x1211,                         // Beast
         )
 
+        /**
+         * VITURE product ids that are not glasses and must not be opened as such.
+         * The Beast ships a separate USB audio device on the same vendor id
+         * (`35ca:1102`, "VITURE Microphone"); claiming its interface would fail
+         * and take the real device's turn with it.
+         */
+        private val NON_GLASSES_PIDS = setOf(0x1102)
+
+        /**
+         * Any VITURE device that is not known to be something else. The driver
+         * decides whether it can speak to it, which is the honest place for that
+         * decision — it knows the protocol, this class only knows the bus.
+         */
         fun isVitureDevice(device: UsbDevice): Boolean =
-            device.vendorId == VITURE_VID && device.productId in VITURE_PIDS
+            device.vendorId == VITURE_VID && device.productId !in NON_GLASSES_PIDS
+
+        /** True for a model this build has actually been seen to work with. */
+        fun isKnownModel(device: UsbDevice): Boolean =
+            device.vendorId == VITURE_VID && device.productId in KNOWN_GLASSES_PIDS
 
         /** Whether VITURE glasses are currently attached over USB. */
         fun isConnected(context: Context): Boolean {

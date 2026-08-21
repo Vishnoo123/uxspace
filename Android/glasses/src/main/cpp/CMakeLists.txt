@@ -15,8 +15,13 @@ set(JNILIBS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 
 # The Rust driver, consumed as a prebuilt shared library.
 add_library(viture_v2 SHARED IMPORTED)
+# IMPORTED_NO_SONAME makes CMake link by name (-lviture_v2) rather than by
+# absolute path. Belt and braces alongside the soname the crate now sets: either
+# alone is enough, and getting it wrong bakes a build-machine path into the
+# bridge, which then fails to dlopen on the device.
 set_target_properties(viture_v2 PROPERTIES
-    IMPORTED_LOCATION "${JNILIBS_DIR}/libviture_v2.so")
+    IMPORTED_LOCATION "${JNILIBS_DIR}/libviture_v2.so"
+    IMPORTED_NO_SONAME TRUE)
 
 add_library(glasses_bridge SHARED glasses_bridge.cpp)
 

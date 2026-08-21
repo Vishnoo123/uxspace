@@ -179,80 +179,43 @@ different host).
 
 ---
 
-## Getting the VITURE SDK
+## The glasses driver
 
-The native VITURE SDK (`.so` + C headers, proprietary) is **not** committed to this
-repo and must be vendored locally.
+This fork does **not** use VITURE's proprietary SDK. It links
+[viture-v2](https://github.com/elasticjava/viture-v2), an open Rust driver that speaks
+the Gen2 wire protocol directly, and Gradle builds it as part of the normal build.
 
-Without it, the project still builds, but head tracking is disabled and the glasses
-behave as a passive external display (PINNED view + multi-screen still work; FREE view
-is unavailable).
-
-### 1. Request developer access
-
-Apply for access to the VITURE Android SDK through the official developer programme:
-
-- VITURE developer portal — https://developer.viture.com (search for "Android SDK"
-  or the IMU library; the exact path moves between releases).
-- Or email VITURE developer support and ask for the latest Android SDK archive.
-
-VITURE typically responds with a download link to a ZIP containing:
-
-```
-viture-android-sdk/
-├── libs/arm64-v8a/
-│   ├── libcarina_vio.so
-│   ├── libcloud_protocol.so
-│   └── libglasses.so
-└── include/
-    ├── viture_camera_provider.h
-    ├── viture_device.h
-    ├── viture_device_carina.h
-    ├── viture_glasses_provider.h
-    ├── viture_macros_public.h
-    ├── viture_protocol_public.h
-    ├── viture_result.h
-    ├── viture_stat_reporter.h
-    └── viture_version.h
-```
-
-### 2. Vendor it into the repo
-
-Copy the `.so` files into `glasses/src/main/jniLibs/arm64-v8a/` and the headers into
-`glasses/src/main/cpp/include/`. Both directories are git-ignored.
+There is nothing to request and nothing to vendor. What you need is the submodule and
+a Rust toolchain:
 
 ```bash
-# from the repo root (android/)
-mkdir -p glasses/src/main/jniLibs/arm64-v8a
-mkdir -p glasses/src/main/cpp/include
-cp /path/to/viture-android-sdk/libs/arm64-v8a/*.so glasses/src/main/jniLibs/arm64-v8a/
-cp /path/to/viture-android-sdk/include/*.h         glasses/src/main/cpp/include/
+git submodule update --init --recursive
+rustup target add aarch64-linux-android
 ```
 
-To verify the vendoring worked:
+`./gradlew :app:assembleDebug` then runs `:glasses:buildRustDriver`, which produces
+`libviture_v2.so` and drops it into `glasses/src/main/jniLibs/arm64-v8a/`. The NDK
+linker is passed to cargo from the build, so nothing in the checked-in configuration
+is machine-specific.
 
-```bash
-ls glasses/src/main/jniLibs/arm64-v8a
-# libcarina_vio.so  libcloud_protocol.so  libglasses.so
+### What that changes
 
-ls glasses/src/main/cpp/include
-# (the nine viture_*.h headers above)
-```
+| | upstream | this fork |
+|---|---|---|
+| Head tracking on Gen1/Gen2 | proprietary `libglasses.so` | open driver, built from source |
+| Onboarding | request developer access, vendor a ZIP | `git submodule update --init` |
+| Carina (Luma Ultra, 6DOF/VIO) | supported | **not supported** — needs the vendor SDK |
+| Phone as a pointer | — | head-relative pointing in the driver |
 
-The CMake build at `glasses/src/main/cpp/CMakeLists.txt` links against the `.so`s and
-`#include`s the headers from these paths.
+The protocol is documented in
+[PROTOCOL.md](https://github.com/elasticjava/viture-v2/blob/master/PROTOCOL.md); it was
+determined by capturing the official SDK's own traffic and verified against a Pro 2 XR.
 
-> Convention used by the maintainer's local checkout: the upstream SDK is kept at
-> `..\Viture\SDK\` (a sibling directory to the repo), and `jniLibs` / `include`
-> are just copies of those files. You can follow the same layout or skip the
-> sibling directory entirely.
+### Supported hardware
 
-### 3. Licensing
-
-Read the VITURE SDK license — it dictates what you can redistribute. UxSpace itself is
-Apache-2.0 ([LICENSE](LICENSE)) but **does not** redistribute the VITURE binaries.
-
----
+Gen2 glasses that speak protocol V2. Developed against a **VITURE Pro 2 XR**
+(`35CA:1301`); other Gen2 product ids should work but are untested. Devices that track
+on the glasses themselves (Carina / Luma Ultra) are out of scope for this fork.
 
 ## Configure
 

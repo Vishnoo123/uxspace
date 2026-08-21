@@ -11,6 +11,13 @@ another vendor (XREAL, Rokid, OpenXR, …) means writing one provider, not rewri
 app. It was **developed and tested on [VITURE](https://www.viture.com) glasses**, which
 is the current reference implementation.
 
+> **Fork note.** This fork replaces VITURE's proprietary SDK on the Android side with
+> [viture-v2](https://github.com/elasticjava/viture-v2), an open Rust driver built from
+> source as part of the build. No developer-access request, no vendored binaries. It
+> covers Gen2 glasses (Pro 2 XR and relatives); Carina/6DOF hardware still needs the
+> vendor SDK and is therefore unsupported here. See
+> [`Android/README.md`](Android/README.md#the-glasses-driver).
+
 This is a monorepo with two independent implementations of the same idea, sharing a
 common architecture vocabulary (`tracking` / `viture` / `spatial`), the `UxSpace`
 identifier, and the proprietary VITURE SDK:

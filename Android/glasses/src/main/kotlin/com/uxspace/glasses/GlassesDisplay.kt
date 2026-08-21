@@ -43,11 +43,17 @@ object GlassesDisplay {
             )
         }
 
+        // Deliberately not filtering on STATE_OFF. Android blanks an external
+        // display while nothing draws on it, and XR glasses then power their
+        // panel down for lack of signal — which is the state UxSpace finds them
+        // in on a fresh start. Rejecting it made the workspace unreachable
+        // exactly when it was needed: the display only wakes once a Presentation
+        // attaches, so waiting for it to be awake first never terminates.
+        // Verified on a Pixel 9 (Android 17) with Pro 2 XR: the display carries
+        // FLAG_PRESENTATION and FLAG_TRUSTED while reporting state OFF.
         val glasses = displayManager
             .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-            .firstOrNull {
-                !it.name.startsWith(UXSPACE_SCREEN_PREFIX) && it.state != Display.STATE_OFF
-            }
+            .firstOrNull { !it.name.startsWith(UXSPACE_SCREEN_PREFIX) }
         Log.i(TAG, "glasses display: ${glasses?.let { "id=${it.displayId} '${it.name}'" } ?: "none"}")
         return glasses
     }

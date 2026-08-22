@@ -80,10 +80,15 @@ sealed interface MediaNode {
          */
         val resumeMs: Long = -1,
         /**
-         * What the provider knows about the geometry. Null when it knows
-         * nothing, in which case the player falls back to inference.
+         * How the file maps onto geometry.
+         *
+         * Always present, because a provider that answered "I do not know" would
+         * make every caller infer for itself, and there are three of them. What
+         * varies is [SpatialFormat.verdict]: a provider that scanned the file
+         * says so, one that only saw a name says that instead, and the viewer
+         * outranks both.
          */
-        val format: SpatialFormat? = null,
+        val format: SpatialFormat = SpatialFormat(),
     ) : MediaNode
 }
 

@@ -120,19 +120,25 @@ class KodiProvider(
     }
 
     /**
-     * What Kodi's scan says about the geometry.
+     * What Kodi's scan says about the geometry, falling back to inference where
+     * it says nothing.
      *
      * The stereo mode is a reading of the file and outranks inference, so it is
      * marked [SpatialFormat.Verdict.CATALOGUED]. The projection is not in the
      * stream details at all — no catalogue records whether a video is a sphere —
      * so it stays inferred, but from Kodi's frame dimensions rather than from a
      * filename alone.
+     *
+     * An unscanned file still gets an answer, from its name. Returning nothing
+     * would leave every caller to infer for itself, and the point of doing it in
+     * one place was that three of them disagreeing is worse than any one being
+     * wrong.
      */
-    private fun formatOf(entry: JSONObject, label: String): SpatialFormat? {
+    private fun formatOf(entry: JSONObject, label: String): SpatialFormat {
         val video = entry.optJSONObject("streamdetails")
             ?.optJSONArray("video")
             ?.optJSONObject(0)
-            ?: return null
+            ?: return FormatInference.guess(label, 0, 0)
 
         val width = video.optInt("width", 0)
         val height = video.optInt("height", 0)

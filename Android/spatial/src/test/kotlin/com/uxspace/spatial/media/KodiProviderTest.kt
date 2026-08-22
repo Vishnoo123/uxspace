@@ -165,7 +165,7 @@ class KodiProviderTest {
                  "streamdetails":{"video":[{"width":3840,"height":1920,"stereomode":"top_bottom"}]}}]}""",
         )
         val item = provider.browse("smb://nas/").single() as MediaNode.Item
-        val format = item.format!!
+        val format = item.format
         assertEquals(NativeGlasses.PANO_OVER_UNDER, format.packing)
         assertEquals(SpatialFormat.Verdict.CATALOGUED, format.verdict)
     }
@@ -179,8 +179,8 @@ class KodiProviderTest {
         val item = provider.browse("smb://nas/").single() as MediaNode.Item
         // Kodi writes the same empty string whether it scanned a flat file or
         // never looked, so it cannot outrank a name somebody marked on purpose.
-        assertEquals(NativeGlasses.PANO_OVER_UNDER, item.format!!.packing)
-        assertEquals(SpatialFormat.Verdict.GUESSED, item.format!!.verdict)
+        assertEquals(NativeGlasses.PANO_OVER_UNDER, item.format.packing)
+        assertEquals(SpatialFormat.Verdict.GUESSED, item.format.verdict)
     }
 
     @Test
@@ -192,8 +192,8 @@ class KodiProviderTest {
                  "streamdetails":{"video":[{"width":3840,"height":1920,"stereomode":"mono"}]}}]}""",
         )
         val item = provider.browse("smb://nas/").single() as MediaNode.Item
-        assertEquals(NativeGlasses.PANO_MONO, item.format!!.packing)
-        assertEquals(SpatialFormat.Verdict.CATALOGUED, item.format!!.verdict)
+        assertEquals(NativeGlasses.PANO_MONO, item.format.packing)
+        assertEquals(SpatialFormat.Verdict.CATALOGUED, item.format.verdict)
     }
 
     @Test
@@ -206,17 +206,20 @@ class KodiProviderTest {
                                             "stereomode":"anaglyph_cyan_red"}]}}]}""",
         )
         val item = provider.browse("smb://nas/").single() as MediaNode.Item
-        assertEquals(NativeGlasses.PANO_MONO, item.format!!.packing)
-        assertEquals(SpatialFormat.Verdict.GUESSED, item.format!!.verdict)
+        assertEquals(NativeGlasses.PANO_MONO, item.format.packing)
+        assertEquals(SpatialFormat.Verdict.GUESSED, item.format.verdict)
     }
 
     @Test
-    fun `no stream details means no opinion`() {
+    fun `an unscanned file is still guessed at, from its name`() {
+        // Answering "I do not know" would push inference onto every caller, and
+        // there are three. The verdict is what says how much to trust it.
         answers["Files.GetDirectory"] = result(
-            """{"files":[{"file":"smb://nas/a.mkv","label":"A","filetype":"file"}]}""",
+            """{"files":[{"file":"smb://nas/a.mkv","label":"holiday_sbs.mkv","filetype":"file"}]}""",
         )
         val item = provider.browse("smb://nas/").single() as MediaNode.Item
-        assertNull("an unscanned file should not fake a verdict", item.format)
+        assertEquals(NativeGlasses.PANO_SIDE_BY_SIDE, item.format.packing)
+        assertEquals(SpatialFormat.Verdict.GUESSED, item.format.verdict)
     }
 
     // -- Resolving ------------------------------------------------------------

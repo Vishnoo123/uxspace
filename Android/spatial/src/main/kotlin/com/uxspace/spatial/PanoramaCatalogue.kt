@@ -35,20 +35,35 @@ object PanoramaCatalogue {
      * An open 360° clip, so the player can be tried before there is any local
      * material.
      *
-     * Its packing is declared rather than guessed: the file's `st3d` box says
-     * top-and-bottom, but its frame is 1920×1080, and 1.78:1 falls squarely in
-     * the range [detectLayout] reads as monoscopic. Android exposes neither
-     * `st3d` nor `sv3d` through `MediaExtractor`, so there is nothing to read it
-     * from at runtime — hence the declaration here and the manual override in
-     * the settings panel.
+     * It declares its packing rather than leaving it to [detectLayout]: it
+     * records the stereo mode the pre-2016 way, as XMP in a `uuid` box that
+     * ExoPlayer does not read, and its 1.78:1 frame reads as monoscopic by
+     * shape — so nothing at runtime would work it out.
+     *
+     * It is also soft, and unavoidably so. Sharpness in a panorama is horizontal
+     * pixels spread over 360°, and this gives each eye 1920 across the whole
+     * sphere — about five per degree, magnified four times by the time it
+     * reaches the glasses. Material worth the optics starts at 6K per eye.
+     * `tools/holodeck_ods.py` renders a sharp reference panorama for judging the
+     * player itself, where the source is not the limit.
      */
-    val demos: List<PanoramaLayer.Source> = listOf(
-        PanoramaLayer.Source(
-            uri = Uri.parse("https://storage.googleapis.com/exoplayer-test-media-1/360/congo.mp4"),
-            layout = NativeGlasses.PANO_OVER_UNDER,
-            label = "Demo · Congo (360° 3D)",
-        ),
-    )
+    val demos: List<PanoramaLayer.Source> by lazy {
+        listOf(
+            PanoramaLayer.Source(
+                uri = Uri.parse(DEMO_CONGO_URL),
+                layout = NativeGlasses.PANO_OVER_UNDER,
+                label = "Demo · Congo (360° 3D, low resolution)",
+            ),
+        )
+    }
+
+    /**
+     * Kept apart from [demos] so the detection logic can be tested on a plain JVM;
+     * `Uri.parse` needs the Android runtime, and an eager list of them would drag
+     * that into every test that so much as names this object.
+     */
+    const val DEMO_CONGO_URL =
+        "https://storage.googleapis.com/exoplayer-test-media-1/360/congo.mp4"
 
     /**
      * Every video on the phone, newest first, each with its stereo layout worked
@@ -139,8 +154,17 @@ object PanoramaCatalogue {
      * A remote URL is taken at face value: fetching it twice to measure the frame
      * would double the traffic before playback even starts, and the decoder will
      * report the real size once it opens.
+     *
+     * Whatever comes out here is a starting point. If the file carries an `st3d`
+     * box, ExoPlayer reads it during playback and that answer replaces this one —
+     * see [PanoramaLayer.stereoLayout].
      */
     fun sourceFor(context: Context, uri: Uri): PanoramaLayer.Source {
+        // The demo clip is the one file whose packing is known here and derivable
+        // from nothing else — its metadata predates the `st3d` box ExoPlayer
+        // reads, and its frame shape reads as monoscopic.
+        demos.firstOrNull { it.uri == uri }?.let { return it }
+
         var name = uri.lastPathSegment ?: uri.toString()
         var width = 0
         var height = 0

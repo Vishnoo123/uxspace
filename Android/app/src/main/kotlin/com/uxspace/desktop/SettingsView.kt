@@ -968,9 +968,18 @@ class SettingsView(context: Context) : LinearLayout(context) {
     private fun renderPanoramaStatus() {
         val label = panoramaStatusLabel ?: return
         val source = WorkspaceController.panoramaSource
-        label.text = when {
-            source == null -> "Nothing playing"
-            else -> "${source.label} · ${WorkspaceController.panoramaStatus.name.lowercase()}"
+        label.text = when (source) {
+            null -> "Nothing playing"
+            else -> buildString {
+                append(source.label)
+                append(" · ")
+                append(WorkspaceController.panoramaStatus.name.lowercase())
+                append(" · ")
+                append(PanoramaCatalogue.layoutLabel(WorkspaceController.panoramaStereoLayout))
+                append(" (")
+                append(WorkspaceController.panoramaStereoLayoutOrigin)
+                append(")")
+            }
         }
     }
 

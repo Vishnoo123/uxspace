@@ -1,17 +1,25 @@
 package com.uxspace.spatial
 
+import android.content.Context
 import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.net.Uri
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Surface
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.ExoPlayer
 import com.uxspace.glasses.NativeGlasses
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -26,10 +34,9 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * ## Where the work happens
  *
- * Decoding is the platform's — a software decoder would not keep up with 4K, and
- * `MediaPlayer` reaches the same `MediaCodec` hardware path that a bundled
- * player would, without the dependency. Everything else that runs per frame is
- * in the driver: [NativeGlasses.panoMesh] builds the sphere and
+ * Decoding is ExoPlayer's, on the platform's `MediaCodec` hardware path — so 4K
+ * and 8K sources play at their own resolution. Everything else that runs per
+ * frame is in the driver: [NativeGlasses.panoMesh] builds the sphere and
  * [NativeGlasses.panoViewProjection] produces the matrix, both writing straight
  * into direct buffers that the GL driver reads without a copy.
  *
@@ -44,8 +51,14 @@ import java.util.concurrent.atomic.AtomicReference
  * two eyes therefore share a camera and differ only in which half of the texture
  * they sample — see [NativeGlasses.panoViewProjection] for why offsetting the
  * camera instead would fight the footage.
+ *
+ * Which half belongs to which eye is recorded in the file's `st3d` box, which
+ * ExoPlayer parses and reports as [Format.stereoMode] — the main reason it is
+ * here rather than `MediaPlayer`, which exposes nothing of the sort. The
+ * container's answer beats a guess from the file name, and an explicit choice
+ * from the viewer beats both.
  */
-class PanoramaLayer {
+class PanoramaLayer(private val context: Context) {
 
     /** Where a panorama comes from, and how its frame is packed. */
     data class Source(
@@ -79,7 +92,7 @@ class PanoramaLayer {
      */
     @Volatile private var surface: Surface? = null
 
-    private var player: MediaPlayer? = null
+    private var player: ExoPlayer? = null
 
     /**
      * Set by [SurfaceTexture.OnFrameAvailableListener], which fires on an
@@ -92,10 +105,13 @@ class PanoramaLayer {
     private val pendingSource = AtomicReference<Source?>(null)
     private val pendingRelease = AtomicBoolean(false)
 
-    /** One thread for player lifecycle calls, which do blocking I/O. */
-    private val playerExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "PanoramaPlayer").apply { isDaemon = true }
-    }
+    /**
+     * ExoPlayer is single-threaded by contract and does its own work on internal
+     * threads, so every call into it goes through this. The main looper is the
+     * conventional choice and keeps the listener callbacks somewhere the rest of
+     * the app can already reach.
+     */
+    private val playerHandler = Handler(Looper.getMainLooper())
 
     @Volatile var status: Status = Status.IDLE
         private set
@@ -113,7 +129,14 @@ class PanoramaLayer {
      */
     @Volatile private var fovDegrees = NativeGlasses.panoFovForZoom(1f)
 
-    @Volatile private var stereoLayout = NativeGlasses.PANO_MONO
+    /**
+     * Frame packing, most authoritative first. [chosenLayout] is the viewer's,
+     * [containerLayout] comes from the file's `st3d` box, and [sourceLayout] is
+     * what the catalogue guessed from the name and the frame's shape.
+     */
+    @Volatile private var chosenLayout: Int? = null
+    @Volatile private var containerLayout: Int? = null
+    @Volatile private var sourceLayout = NativeGlasses.PANO_MONO
 
     private val texMatrix = FloatArray(16)
     private val uvWindow = FloatArray(4)
@@ -149,26 +172,22 @@ class PanoramaLayer {
         pendingRelease.set(true)
     }
 
-    fun togglePlayPause() = playerExecutor.execute {
-        val p = player ?: return@execute
-        runCatching {
-            if (p.isPlaying) {
-                p.pause()
-                status = Status.PAUSED
-            } else {
-                p.start()
-                status = Status.PLAYING
-            }
-        }.onFailure { Log.w(TAG, "play/pause failed", it) }
+    fun togglePlayPause() = playerHandler.post {
+        val p = player ?: return@post
+        if (p.isPlaying) {
+            p.pause()
+            status = Status.PAUSED
+        } else {
+            p.play()
+            status = Status.PLAYING
+        }
     }
 
     /** Jump [deltaMs] forwards or backwards, clamped to the video. */
-    fun seekBy(deltaMs: Int) = playerExecutor.execute {
-        val p = player ?: return@execute
-        runCatching {
-            val target = (p.currentPosition + deltaMs).coerceIn(0, p.duration.coerceAtLeast(0))
-            p.seekTo(target)
-        }.onFailure { Log.w(TAG, "seek failed", it) }
+    fun seekBy(deltaMs: Int) = playerHandler.post {
+        val p = player ?: return@post
+        val end = p.duration.takeIf { it != C.TIME_UNSET } ?: return@post
+        p.seekTo((p.currentPosition + deltaMs).coerceIn(0, end))
     }
 
     /**
@@ -192,10 +211,25 @@ class PanoramaLayer {
     val zoom: Float
         get() = NativeGlasses.panoFovForZoom(1f) / fovDegrees
 
-    /** How the frame packs its eyes; overrides what the source declared. */
+    /**
+     * How the frame packs its eyes, as chosen by the viewer. Overrides both the
+     * container's declaration and the guess from the file name — a person looking
+     * at the result knows better than either.
+     */
     fun setStereoLayout(layout: Int) {
-        stereoLayout = layout
+        chosenLayout = layout
     }
+
+    /** The packing actually in use, and where it came from. */
+    val stereoLayout: Int
+        get() = chosenLayout ?: containerLayout ?: sourceLayout
+
+    val stereoLayoutOrigin: String
+        get() = when {
+            chosenLayout != null -> "chosen"
+            containerLayout != null -> "from the file"
+            else -> "guessed"
+        }
 
     // -- GL thread -------------------------------------------------------------
 
@@ -355,11 +389,8 @@ class PanoramaLayer {
         glReady = false
     }
 
-    /** Release the decoder and every GL object. Call when the view is destroyed. */
-    fun shutdown() {
-        releasePlayer()
-        playerExecutor.shutdown()
-    }
+    /** Release the decoder. Call when the view is destroyed. */
+    fun shutdown() = releasePlayer()
 
     // -- Internals -------------------------------------------------------------
 
@@ -425,39 +456,29 @@ class PanoramaLayer {
             return
         }
         source = next
-        stereoLayout = next.layout
+        sourceLayout = next.layout
+        // A new file gets a clean slate: the previous file's container answer and
+        // the viewer's correction to it both described that file, not this one.
+        containerLayout = null
+        chosenLayout = null
         status = Status.OPENING
         durationMs = -1
 
-        playerExecutor.execute {
-            releasePlayerLocked()
+        playerHandler.post {
+            releasePlayerOnHandler()
             runCatching {
-                MediaPlayer().apply {
-                    setSurface(target)
-                    isLooping = true
-                    setOnPreparedListener {
-                        durationMs = runCatching { it.duration }.getOrDefault(-1)
-                        it.start()
-                        status = Status.PLAYING
-                        Log.i(TAG, "playing ${next.label} (${durationMs} ms)")
+                ExoPlayer.Builder(context)
+                    .setLooper(Looper.getMainLooper())
+                    .build()
+                    .apply {
+                        setVideoSurface(target)
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        addListener(playerListener(next))
+                        setMediaItem(MediaItem.fromUri(next.uri))
+                        prepare()
+                        play()
+                        player = this
                     }
-                    setOnErrorListener { _, what, extra ->
-                        Log.e(TAG, "player error what=$what extra=$extra for ${next.label}")
-                        status = Status.FAILED
-                        true
-                    }
-                    setOnInfoListener { _, what, _ ->
-                        // The decoder reports the frame size once it knows it;
-                        // useful for spotting an over-under file declared as mono.
-                        if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
-                            Log.i(TAG, "first frame: ${videoWidth}x${videoHeight}")
-                        }
-                        false
-                    }
-                    setDataSource(next.uri.toString())
-                    prepareAsync()
-                    player = this
-                }
             }.onFailure {
                 Log.e(TAG, "could not open ${next.label}", it)
                 status = Status.FAILED
@@ -465,24 +486,81 @@ class PanoramaLayer {
         }
     }
 
+    private fun playerListener(source: Source) = object : Player.Listener {
+
+        override fun onPlaybackStateChanged(state: Int) {
+            if (state != Player.STATE_READY) return
+            val p = player ?: return
+            durationMs = p.duration.takeIf { it != C.TIME_UNSET }?.toInt() ?: -1
+            status = if (p.isPlaying) Status.PLAYING else Status.PAUSED
+            Log.i(TAG, "playing ${source.label} ($durationMs ms)")
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (status == Status.PLAYING || status == Status.PAUSED) {
+                status = if (isPlaying) Status.PLAYING else Status.PAUSED
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e(TAG, "playback failed for ${source.label}: ${error.errorCodeName}", error)
+            status = Status.FAILED
+        }
+
+        /**
+         * Reads what the file itself says about its frame, which is the whole
+         * reason for using ExoPlayer here.
+         */
+        override fun onTracksChanged(tracks: Tracks) {
+            val format = selectedVideoFormat(tracks) ?: return
+            Log.i(
+                TAG,
+                "video ${format.width}x${format.height} ${format.sampleMimeType} " +
+                    "stereoMode=${format.stereoMode}",
+            )
+            if (format.projectionData != null) {
+                // A `sv3d` mesh projection — fisheye rigs and VR180 cameras write
+                // these. The mesh is in the file and would have to be uploaded in
+                // place of the sphere; until then the equirectangular sphere is
+                // the wrong shape for it and the picture will be distorted.
+                Log.w(TAG, "${source.label} uses a mesh projection; rendering it as equirectangular")
+            }
+            containerLayout = when (format.stereoMode) {
+                C.STEREO_MODE_MONO -> NativeGlasses.PANO_MONO
+                C.STEREO_MODE_TOP_BOTTOM -> NativeGlasses.PANO_OVER_UNDER
+                C.STEREO_MODE_LEFT_RIGHT -> NativeGlasses.PANO_SIDE_BY_SIDE
+                // STEREO_MODE_STEREO_MESH packs the eyes into a mesh rather than
+                // halves of the frame; nothing here can split that.
+                else -> null
+            }
+            containerLayout?.let {
+                Log.i(TAG, "${source.label} declares ${PanoramaCatalogue.layoutLabel(it)}")
+            }
+        }
+    }
+
+    private fun selectedVideoFormat(tracks: Tracks): Format? = tracks.groups
+        .asSequence()
+        .filter { it.type == C.TRACK_TYPE_VIDEO }
+        .flatMap { group ->
+            (0 until group.length).asSequence()
+                .filter(group::isTrackSelected)
+                .map(group::getTrackFormat)
+        }
+        .firstOrNull()
+
     private fun releasePlayer() {
         status = Status.IDLE
         source = null
         durationMs = -1
-        playerExecutor.execute { releasePlayerLocked() }
+        containerLayout = null
+        chosenLayout = null
+        playerHandler.post { releasePlayerOnHandler() }
     }
 
-    /** Player thread only. */
-    private fun releasePlayerLocked() {
-        player?.let {
-            runCatching {
-                it.setOnPreparedListener(null)
-                it.setOnErrorListener(null)
-                it.setOnInfoListener(null)
-                it.stop()
-            }
-            runCatching { it.release() }
-        }
+    /** [playerHandler] only — ExoPlayer must be touched from one thread. */
+    private fun releasePlayerOnHandler() {
+        player?.release()
         player = null
     }
 

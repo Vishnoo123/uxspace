@@ -366,7 +366,7 @@ class WorkspaceRenderer(
      * The 360° environment. Idle and free until a video is opened, at which point
      * it becomes the backdrop everything else is drawn over.
      */
-    private val panorama = PanoramaLayer()
+    private val panorama = PanoramaLayer(context)
 
     /**
      * Whether an open panorama replaces the workspace rather than sitting behind
@@ -1026,6 +1026,11 @@ class WorkspaceRenderer(
     /** How a stereoscopic frame packs its eyes — see [NativeGlasses.PANO_MONO]. */
     fun setPanoramaStereoLayout(layout: Int) = panorama.setStereoLayout(layout)
 
+    val panoramaStereoLayout: Int get() = panorama.stereoLayout
+
+    /** Whether the packing was chosen, read from the file, or guessed. */
+    val panoramaStereoLayoutOrigin: String get() = panorama.stereoLayoutOrigin
+
     /**
      * Whether an open panorama hides the workspace. On by default: a video is
      * usually the thing you came for, not a wallpaper.
@@ -1151,12 +1156,34 @@ class WorkspaceRenderer(
         // everything else lands on top of it. The head orientation handed over is
         // the one buildView just used, so the video cannot shear against the
         // windows in front of it.
-        panorama.draw(
-            eye = if (eye == MONO) 0 else eye,
-            headW = viewQ[0], headX = viewQ[1], headY = viewQ[2], headZ = viewQ[3],
-            aspect = surfaceAspect,
-        )
+        //
+        // It takes the whole panel rather than the workspace's centred band. The
+        // band exists because a screen you read text on is more comfortable
+        // smaller than the optics allow; an environment is the opposite — letting
+        // it stop short of the edges puts a black frame between the viewer and
+        // the world, which is exactly what being inside one is not.
+        if (panorama.isActive) {
+            applyFullViewport(eye)
+            panorama.draw(
+                eye = if (eye == MONO) 0 else eye,
+                headW = viewQ[0], headX = viewQ[1], headY = viewQ[2], headZ = viewQ[3],
+                aspect = fullViewportAspect(),
+            )
+            applyViewport(eye)
+        }
         drawScene()
+    }
+
+    /** The whole panel, or one eye's half of it. */
+    private fun applyFullViewport(eye: Int) {
+        val width = if (eye == MONO) surfaceWidth else surfaceWidth / 2
+        val originX = if (eye == MONO) 0 else eye * width
+        GLES20.glViewport(originX, 0, width, surfaceHeight)
+    }
+
+    private fun fullViewportAspect(): Float {
+        val width = if (stereo) surfaceWidth / 2 else surfaceWidth
+        return if (surfaceHeight > 0) width.toFloat() / surfaceHeight else 1f
     }
 
     /**

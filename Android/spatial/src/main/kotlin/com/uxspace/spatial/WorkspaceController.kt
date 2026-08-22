@@ -803,10 +803,19 @@ object WorkspaceController {
     /** Read back from the layer so a pinch and the settings slider agree. */
     val panoramaZoom: Float get() = renderer?.panoramaZoom ?: panoramaZoomState
 
-    /** Override how the frame packs its eyes, when the automatic guess is wrong. */
+    /** Override how the frame packs its eyes, when the automatic answer is wrong. */
     fun setPanoramaStereoLayout(layout: Int) {
         renderer?.setPanoramaStereoLayout(layout)
+        panoramaListeners.forEach { it() }
     }
+
+    /** The packing currently in use. */
+    val panoramaStereoLayout: Int
+        get() = renderer?.panoramaStereoLayout ?: NativeGlasses.PANO_MONO
+
+    /** Whether that packing was chosen by the viewer, read from the file, or guessed. */
+    val panoramaStereoLayoutOrigin: String
+        get() = renderer?.panoramaStereoLayoutOrigin ?: "guessed"
 
     /** Whether a playing panorama hides the workspace. On by default. */
     fun setPanoramaImmersive(immersive: Boolean) {

@@ -15,6 +15,7 @@ import com.uxspace.spatial.Layout
 object WorkspaceSettings {
 
     private const val PREFS_NAME = "uxspace_workspace_settings"
+    private const val KEY_BLANK_PHONE_SCREEN = "blank_phone_screen"
     private const val KEY_MAIN_SCREEN_PREFIX = "main_screen_"
     private const val KEY_LAYOUT_ENABLED_PREFIX = "layout_enabled_"
 
@@ -198,6 +199,18 @@ object WorkspaceSettings {
     fun resizeHandlesEnabled(): Boolean =
         if (::prefs.isInitialized) prefs.getBoolean(KEY_RESIZE_HANDLES_ENABLED, true) else true
     fun setResizeHandlesEnabled(v: Boolean) = putBoolean(KEY_RESIZE_HANDLES_ENABLED, v)
+
+    /**
+     * Whether to hold the phone's screen awake and black while the workspace is
+     * on the glasses.
+     *
+     * On by default. Letting the phone sleep takes the glasses' display with it,
+     * so the screen has to stay awake either way; the only question is whether
+     * it is also lighting a picture nobody is looking at.
+     */
+    fun blankPhoneScreen(): Boolean =
+        if (::prefs.isInitialized) prefs.getBoolean(KEY_BLANK_PHONE_SCREEN, true) else true
+    fun setBlankPhoneScreen(v: Boolean) = putBoolean(KEY_BLANK_PHONE_SCREEN, v)
 
     // Capture
     fun recordingFrameInterval(): Int =

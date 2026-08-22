@@ -806,6 +806,23 @@ class SettingsView(context: Context) : LinearLayout(context) {
                 current = WorkspaceSettings.captureDebugOverlay(),
             ) { WorkspaceSettings.setCaptureDebugOverlay(it) },
         )
+        addView(spacer(dp(14)))
+
+        addView(sectionLabel("Phone"))
+        addView(
+            subLabel(
+                "The phone's screen going to sleep takes the glasses' display with it, so " +
+                    "it has to stay awake. Blanking it keeps the panel on and black, which " +
+                    "on this phone's OLED costs almost nothing. Tap the phone to bring it " +
+                    "back.",
+            ),
+        )
+        addView(
+            backedToggleRow(
+                label = "Blank the phone screen while wearing the glasses",
+                current = WorkspaceSettings.blankPhoneScreen(),
+            ) { WorkspaceSettings.setBlankPhoneScreen(it) },
+        )
     }
 
     private fun renderRecording(recording: Boolean) {

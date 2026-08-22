@@ -44,4 +44,5 @@
     <string name="accessibility_setup_title">Enable typing into apps</string>
     <string name="accessibility_setup_msg">Turn on the UxSpace accessibility service so the phone keyboard opens automatically when you tap a text field in an app on the glasses.</string>
     <string name="accessibility_setup_action">Open Accessibility settings</string>
+    <string name="phone_screen_blanked">UxSpace — tap to wake the phone</string>
 </resources>

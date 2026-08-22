@@ -27,6 +27,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.uxspace.databinding.ActivityMainBinding
+import com.uxspace.desktop.WorkspaceSettings
 import com.uxspace.desktop.DesktopWallpaperStore
 import com.uxspace.desktop.WallpaperSource
 import com.uxspace.glasses.GlassesDisplay
@@ -105,6 +106,15 @@ const val EXTRA_RECENTRE = "com.uxspace.extra.RECENTRE"
 class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
+
+    /**
+     * Holds the phone's screen awake and black while the glasses are in use.
+     *
+     * The phone sleeping takes the external display with it, so it cannot be
+     * allowed to; a black panel at minimum brightness is the next best thing,
+     * and on an OLED it is nearly as good as off.
+     */
+    private val screenBlanker by lazy { PhoneScreenBlanker(this) }
 
     /** The workspace shown on the glasses, while they are connected. */
     private var presentation: WorkspacePresentation? = null
@@ -887,10 +897,17 @@ class MainActivity : ComponentActivity() {
             // safety net that force-stops launched apps if the activity is taken away
             // without the presentation's own dismiss cleanup running first.
             setWorkspaceServiceRunning(presentation != null)
+            // Nobody is looking at the phone while the workspace is on the
+            // glasses, and its screen going to sleep would take the glasses'
+            // display with it.
+            if (WorkspaceSettings.blankPhoneScreen()) {
+                screenBlanker.setBlanked(presentation != null)
+            }
         } else {
             presentation?.dismiss()
             presentation = null
             setWorkspaceServiceRunning(false)
+            screenBlanker.setBlanked(false)
         }
         renderStatus()
     }
@@ -1090,6 +1107,9 @@ class MainActivity : ComponentActivity() {
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.isFromSource(InputDevice.SOURCE_MOUSE)) return true
+        // The touch that wakes a blanked phone belongs to the waking, not to
+        // whatever is underneath a screen that was black a moment ago.
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && screenBlanker.wakeOnTouch()) return true
         return super.dispatchTouchEvent(ev)
     }
 

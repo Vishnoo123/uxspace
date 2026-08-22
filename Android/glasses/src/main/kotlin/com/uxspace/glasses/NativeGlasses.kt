@@ -168,8 +168,16 @@ object NativeGlasses {
      *
      * The sphere is wound counter-clockwise as seen from its centre, so back-face
      * culling can stay enabled while the panorama is drawn.
+     *
+     * [projection] is [PANO_EQUIRECT_360] or [PANO_EQUIRECT_180].
      */
-    external fun panoMesh(rings: Int, sectors: Int, radius: Float, out: java.nio.Buffer): Int
+    external fun panoMesh(
+        rings: Int,
+        sectors: Int,
+        radius: Float,
+        projection: Int,
+        out: java.nio.Buffer,
+    ): Int
 
     /** Triangle indices for the same tessellation. Returns the count, or -1. */
     external fun panoIndices(rings: Int, sectors: Int, out: java.nio.Buffer): Int
@@ -226,4 +234,14 @@ object NativeGlasses {
 
     /** Left eye in the left half of the frame, right eye in the right. */
     const val PANO_SIDE_BY_SIDE: Int = 2
+
+    /** The footage covers the whole sphere. */
+    const val PANO_EQUIRECT_360: Int = 0
+
+    /**
+     * The footage covers the front hemisphere only — VR180, which is most of
+     * what exists in stereoscopic 3D, because two forward-facing lenses can be
+     * given a real interocular distance where a full-sphere rig cannot.
+     */
+    const val PANO_EQUIRECT_180: Int = 1
 }

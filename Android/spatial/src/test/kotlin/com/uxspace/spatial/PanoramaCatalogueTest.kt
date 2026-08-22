@@ -68,6 +68,63 @@ class PanoramaCatalogueTest {
     }
 
     @Test
+    fun `vr180 is recognised by name`() {
+        listOf("dive_vr180.mp4", "Clip-180.mp4", "trip_180x180_tb.mkv").forEach {
+            assertEquals(
+                it,
+                NativeGlasses.PANO_EQUIRECT_180,
+                PanoramaCatalogue.detectProjection(it, NativeGlasses.PANO_MONO, 0, 0),
+            )
+        }
+    }
+
+    @Test
+    fun `coverage follows one eye's shape, not the frame's`() {
+        // A full sphere is 2:1 per eye and a hemisphere is square, so the test
+        // has to divide the frame by its packing first. Reading the frame whole
+        // makes over-under 360 look like a hemisphere and vice versa.
+        assertEquals(
+            "over-under 360",
+            NativeGlasses.PANO_EQUIRECT_360,
+            PanoramaCatalogue.detectProjection("a.mp4", NativeGlasses.PANO_OVER_UNDER, 3840, 3840),
+        )
+        assertEquals(
+            "over-under VR180",
+            NativeGlasses.PANO_EQUIRECT_180,
+            PanoramaCatalogue.detectProjection("a.mp4", NativeGlasses.PANO_OVER_UNDER, 3840, 7680),
+        )
+        assertEquals(
+            "side-by-side VR180",
+            NativeGlasses.PANO_EQUIRECT_180,
+            PanoramaCatalogue.detectProjection(
+                "a.mp4", NativeGlasses.PANO_SIDE_BY_SIDE, 7680, 3840,
+            ),
+        )
+        assertEquals(
+            "monoscopic 360",
+            NativeGlasses.PANO_EQUIRECT_360,
+            PanoramaCatalogue.detectProjection("a.mp4", NativeGlasses.PANO_MONO, 3840, 1920),
+        )
+    }
+
+    @Test
+    fun `unknown coverage falls back to the whole sphere`() {
+        // 360 is the commoner format and the kinder mistake: half the footage is
+        // still in front of you, where a sphere played as a hemisphere would
+        // hide most of it.
+        assertEquals(
+            NativeGlasses.PANO_EQUIRECT_360,
+            PanoramaCatalogue.detectProjection("clip.mp4", NativeGlasses.PANO_MONO, 0, 0),
+        )
+    }
+
+    @Test
+    fun `projection labels name every constant`() {
+        assertEquals("360°", PanoramaCatalogue.projectionLabel(NativeGlasses.PANO_EQUIRECT_360))
+        assertEquals("180°", PanoramaCatalogue.projectionLabel(NativeGlasses.PANO_EQUIRECT_180))
+    }
+
+    @Test
     fun `layout labels name every constant`() {
         assertEquals("2D", PanoramaCatalogue.layoutLabel(NativeGlasses.PANO_MONO))
         assertEquals("3D over-under", PanoramaCatalogue.layoutLabel(NativeGlasses.PANO_OVER_UNDER))

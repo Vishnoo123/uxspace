@@ -809,6 +809,18 @@ object WorkspaceController {
         panoramaListeners.forEach { it() }
     }
 
+    /**
+     * How much of the sphere the footage covers. VR180 material rendered on a
+     * full sphere wraps round the back at half scale.
+     */
+    fun setPanoramaProjection(projection: Int) {
+        renderer?.setPanoramaProjection(projection)
+        panoramaListeners.forEach { it() }
+    }
+
+    val panoramaProjection: Int
+        get() = renderer?.panoramaProjection ?: NativeGlasses.PANO_EQUIRECT_360
+
     /** The packing currently in use. */
     val panoramaStereoLayout: Int
         get() = renderer?.panoramaStereoLayout ?: NativeGlasses.PANO_MONO

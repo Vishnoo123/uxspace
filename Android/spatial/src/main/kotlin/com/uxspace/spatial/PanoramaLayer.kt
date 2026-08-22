@@ -66,6 +66,8 @@ class PanoramaLayer(private val context: Context) {
         /** [NativeGlasses.PANO_MONO], `PANO_OVER_UNDER` or `PANO_SIDE_BY_SIDE`. */
         val layout: Int,
         val label: String,
+        /** [NativeGlasses.PANO_EQUIRECT_360] or `PANO_EQUIRECT_180`. */
+        val projection: Int = NativeGlasses.PANO_EQUIRECT_360,
     )
 
     /** What the layer is doing, for the interface to report. */
@@ -137,6 +139,13 @@ class PanoramaLayer(private val context: Context) {
     @Volatile private var chosenLayout: Int? = null
     @Volatile private var containerLayout: Int? = null
     @Volatile private var sourceLayout = NativeGlasses.PANO_MONO
+
+    /**
+     * How much of the sphere the footage covers. Changing it rebuilds the mesh,
+     * which happens on the GL thread at the top of the next frame.
+     */
+    @Volatile private var projection = NativeGlasses.PANO_EQUIRECT_360
+    @Volatile private var meshDirty = false
 
     private val texMatrix = FloatArray(16)
     private val uvWindow = FloatArray(4)
@@ -210,6 +219,23 @@ class PanoramaLayer(private val context: Context) {
      */
     val zoom: Float
         get() = NativeGlasses.panoFovForZoom(1f) / fovDegrees
+
+    /**
+     * Set the projection: [NativeGlasses.PANO_EQUIRECT_360] for footage covering
+     * the whole sphere, [NativeGlasses.PANO_EQUIRECT_180] for VR180.
+     *
+     * Getting this wrong is not subtle in the way frame packing is: a VR180 file
+     * on a full sphere wraps its footage round the back at half scale, so
+     * everything is half as wide as it should be and the world continues behind
+     * you where it should stop.
+     */
+    fun setProjection(projection: Int) {
+        if (this.projection == projection) return
+        this.projection = projection
+        meshDirty = true
+    }
+
+    val currentProjection: Int get() = projection
 
     /**
      * How the frame packs its eyes, as chosen by the viewer. Overrides both the
@@ -302,6 +328,10 @@ class PanoramaLayer(private val context: Context) {
         if (pendingRelease.getAndSet(false)) releasePlayer()
         pendingSource.getAndSet(null)?.let(::startPlayback)
         if (!glReady) return
+        if (meshDirty) {
+            meshDirty = false
+            uploadSphere()
+        }
         if (frameAvailable.compareAndSet(true, false)) {
             surfaceTexture?.updateTexImage()
         }
@@ -416,17 +446,21 @@ class PanoramaLayer(private val context: Context) {
 
         // Radius is arbitrary — the image is at infinity and depth is off — but it
         // has to sit inside the near and far planes the driver projects with.
-        if (NativeGlasses.panoMesh(RINGS, SECTORS, 1f, vertexBytes) <= 0 ||
+        if (NativeGlasses.panoMesh(RINGS, SECTORS, 1f, projection, vertexBytes) <= 0 ||
             NativeGlasses.panoIndices(RINGS, SECTORS, indexBytes) <= 0
         ) {
             Log.e(TAG, "driver could not fill the sphere buffers")
             return false
         }
 
-        val ids = IntArray(2)
-        GLES20.glGenBuffers(2, ids, 0)
-        vertexBuffer = ids[0]
-        indexBuffer = ids[1]
+        // A projection change rebuilds the mesh; reuse the buffers rather than
+        // allocating a new pair each time and orphaning the old one.
+        if (vertexBuffer == 0 || indexBuffer == 0) {
+            val ids = IntArray(2)
+            GLES20.glGenBuffers(2, ids, 0)
+            vertexBuffer = ids[0]
+            indexBuffer = ids[1]
+        }
 
         vertexBytes.position(0)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBuffer)
@@ -457,6 +491,7 @@ class PanoramaLayer(private val context: Context) {
         }
         source = next
         sourceLayout = next.layout
+        setProjection(next.projection)
         // A new file gets a clean slate: the previous file's container answer and
         // the viewer's correction to it both described that file, not this one.
         containerLayout = null

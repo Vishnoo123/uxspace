@@ -31,7 +31,7 @@ The protocol was reverse engineered rather than licensed — see
 also unlocked things the SDK does not expose, such as switching the panel into its
 side-by-side 3D mode from software.
 
-### 360° video as the environment
+### 360° and VR180 video as the environment
 
 Point UxSpace at an equirectangular video — from the phone's library, from any file
 manager's "Open with", or a built-in demo — and it becomes the world around you rather
@@ -39,10 +39,23 @@ than a rectangle in front of you. Head tracking looks around it; pinch zooms by
 narrowing the field of view, the way a lens does, because there is nothing to move
 closer to.
 
-Stereoscopic 360° works where the footage carries it. Both eyes share a camera and
-differ only in which half of the frame they sample: the depth is already encoded in the
-two images, and displacing the camera inside the sphere would add parallax against
-geometry that is not there.
+Stereoscopic works where the footage carries it. Both eyes share a camera and differ
+only in which half of the frame they sample: the depth is already encoded in the two
+images, and displacing the camera inside the sphere would add parallax against geometry
+that is not there.
+
+**VR180 is supported**, and matters more than it sounds — almost all stereoscopic
+material is VR180 rather than full-sphere, because two forward-facing lenses can be set
+a real distance apart and a 360° rig cannot. Played on a full sphere, a VR180 file wraps
+round the back at half scale; UxSpace builds the hemisphere instead. Coverage and frame
+packing are both guessed from the file and both overridable, because neither is recorded
+anywhere Android will show you.
+
+What is *not* handled is mesh projection — the `sv3d`/`mshp` box a raw fisheye rig
+writes. Those files play, distorted, and the log says so. Media3 can parse them, but
+keeps `ProjectionDecoder` package-private behind a view that renders its own single
+camera, which is no use when the camera comes from the glasses and the output is a
+side-by-side pair.
 
 The sphere and the per-frame camera are computed in the Rust driver and travel through
 direct buffers, so neither crosses the JNI boundary as a copy.

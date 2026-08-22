@@ -924,6 +924,28 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(packing)
         addView(spacer(dp(14)))
 
+        addView(sectionLabel("Coverage"))
+        addView(
+            subLabel(
+                "VR180 footage covers the front half only, and is where most 3D " +
+                    "material comes from — two forward-facing lenses can be set a real " +
+                    "distance apart, a full-sphere rig cannot. Played as 360° it wraps " +
+                    "round the back at half scale.",
+            ),
+        )
+        val coverage = LinearLayout(context).apply { orientation = HORIZONTAL }
+        listOf(
+            "360° sphere" to NativeGlasses.PANO_EQUIRECT_360,
+            "180° VR180" to NativeGlasses.PANO_EQUIRECT_180,
+        ).forEachIndexed { i, (label, value) ->
+            coverage.addView(
+                pillButton(label) { WorkspaceController.setPanoramaProjection(value) },
+                weightedLp().apply { if (i == 0) marginEnd = dp(6) },
+            )
+        }
+        addView(coverage)
+        addView(spacer(dp(14)))
+
         addView(sectionLabel("Library"))
         val local = PanoramaCatalogue.localVideos(context)
         if (local.isEmpty() && !PanoramaCatalogue.canReadLocalVideos(context)) {
@@ -954,7 +976,8 @@ class SettingsView(context: Context) : LinearLayout(context) {
                 ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             }
             val kind = TextView(context).apply {
-                text = PanoramaCatalogue.layoutLabel(source.layout)
+                text = "${PanoramaCatalogue.projectionLabel(source.projection)} " +
+                    PanoramaCatalogue.layoutLabel(source.layout)
                 textSize = 11f
                 setTextColor(SECTION_LABEL)
                 minWidth = dp(96)
@@ -975,6 +998,8 @@ class SettingsView(context: Context) : LinearLayout(context) {
                 append(" · ")
                 append(WorkspaceController.panoramaStatus.name.lowercase())
                 append(" · ")
+                append(PanoramaCatalogue.projectionLabel(WorkspaceController.panoramaProjection))
+                append(" ")
                 append(PanoramaCatalogue.layoutLabel(WorkspaceController.panoramaStereoLayout))
                 append(" (")
                 append(WorkspaceController.panoramaStereoLayoutOrigin)

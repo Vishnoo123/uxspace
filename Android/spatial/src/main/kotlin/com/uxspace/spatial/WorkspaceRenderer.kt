@@ -1087,6 +1087,11 @@ class WorkspaceRenderer(
 
     val panoramaStereoLayout: Int get() = panorama.stereoLayout
 
+    /** Whole sphere or VR180 hemisphere — see [NativeGlasses.PANO_EQUIRECT_360]. */
+    fun setPanoramaProjection(projection: Int) = panorama.setProjection(projection)
+
+    val panoramaProjection: Int get() = panorama.currentProjection
+
     /** Whether the packing was chosen, read from the file, or guessed. */
     val panoramaStereoLayoutOrigin: String get() = panorama.stereoLayoutOrigin
 

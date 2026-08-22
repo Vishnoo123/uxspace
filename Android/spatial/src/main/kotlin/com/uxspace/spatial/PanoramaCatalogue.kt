@@ -105,10 +105,14 @@ object PanoramaCatalogue {
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                         cursor.getLong(idCol),
                     )
+                    val width = cursor.getInt(widthCol)
+                    val height = cursor.getInt(heightCol)
+                    val layout = detectLayout(name, width, height)
                     out += PanoramaLayer.Source(
                         uri = uri,
-                        layout = detectLayout(name, cursor.getInt(widthCol), cursor.getInt(heightCol)),
+                        layout = layout,
                         label = name,
+                        projection = detectProjection(name, layout, width, height),
                     )
                 }
             }
@@ -184,7 +188,46 @@ object PanoramaCatalogue {
                 }
             }.onFailure { Log.w(TAG, "cannot describe $uri", it) }
         }
-        return PanoramaLayer.Source(uri, detectLayout(name, width, height), name)
+        val layout = detectLayout(name, width, height)
+        return PanoramaLayer.Source(
+            uri = uri,
+            layout = layout,
+            label = name,
+            projection = detectProjection(name, layout, width, height),
+        )
+    }
+
+    /**
+     * Whether a file covers the whole sphere or only the front hemisphere.
+     *
+     * Unlike frame packing, the shape of the frame gives this away only
+     * sometimes: over-under VR180 is 1:2 where over-under 360 is 1:1, but
+     * side-by-side VR180 and monoscopic 360 are both 2:1 and indistinguishable.
+     * So the name comes first, and 360 is the fallback — it is the commoner
+     * format, and it is the one that degrades more gracefully when guessed
+     * wrong, since half the footage is still in front of you.
+     */
+    fun detectProjection(name: String, layout: Int, width: Int, height: Int): Int {
+        val lower = name.lowercase()
+        if (VR180_MARKERS.any { lower.contains(it) }) return NativeGlasses.PANO_EQUIRECT_180
+        if (width <= 0 || height <= 0) return NativeGlasses.PANO_EQUIRECT_360
+        val eyeAspect = when (layout) {
+            NativeGlasses.PANO_OVER_UNDER -> width.toFloat() / (height / 2f)
+            NativeGlasses.PANO_SIDE_BY_SIDE -> (width / 2f) / height
+            else -> width.toFloat() / height
+        }
+        // One eye of a full sphere is 2:1; one eye of a hemisphere is square.
+        return if (eyeAspect < 1.5f) {
+            NativeGlasses.PANO_EQUIRECT_180
+        } else {
+            NativeGlasses.PANO_EQUIRECT_360
+        }
+    }
+
+    /** Human-readable name for a projection constant. */
+    fun projectionLabel(projection: Int): String = when (projection) {
+        NativeGlasses.PANO_EQUIRECT_180 -> "180°"
+        else -> "360°"
     }
 
     /** Human-readable name for a layout constant. */
@@ -199,4 +242,6 @@ object PanoramaCatalogue {
 
     private val SIDE_BY_SIDE_MARKERS =
         listOf("_sbs", "-sbs", "_lr", "-lr", "sidebyside", "side-by-side", "3dh")
+
+    private val VR180_MARKERS = listOf("vr180", "_180", "-180", "180x180", "half-sphere")
 }

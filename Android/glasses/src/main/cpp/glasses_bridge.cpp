@@ -57,8 +57,8 @@ int xr_angular_rate(XrTracker *t, float *out);
 // Panorama geometry and camera maths, from the crate's `render` feature.
 unsigned int xr_pano_vertex_count(unsigned int rings, unsigned int sectors);
 unsigned int xr_pano_index_count(unsigned int rings, unsigned int sectors);
-int xr_pano_mesh(unsigned int rings, unsigned int sectors, float radius, float *out,
-                 size_t cap_floats);
+int xr_pano_mesh(unsigned int rings, unsigned int sectors, float radius,
+                 unsigned int projection, float *out, size_t cap_floats);
 int xr_pano_indices(unsigned int rings, unsigned int sectors, unsigned short *out, size_t cap);
 int xr_pano_uv(unsigned int layout, int eye, float *out);
 int xr_pano_mvp(float w, float x, float y, float z, float fov_y_deg, float aspect,
@@ -418,7 +418,8 @@ Java_com_uxspace_glasses_NativeGlasses_setPointerDistance(JNIEnv *, jobject, jfl
 /// FloatBuffer. Returns the vertex count, or -1 if the buffer is too small.
 JNIEXPORT jint JNICALL
 Java_com_uxspace_glasses_NativeGlasses_panoMesh(
-        JNIEnv *env, jobject, jint rings, jint sectors, jfloat radius, jobject out) {
+        JNIEnv *env, jobject, jint rings, jint sectors, jfloat radius, jint projection,
+        jobject out) {
     if (out == nullptr) {
         return -1;
     }
@@ -429,7 +430,8 @@ Java_com_uxspace_glasses_NativeGlasses_panoMesh(
         return -1;
     }
     return xr_pano_mesh(static_cast<unsigned int>(rings), static_cast<unsigned int>(sectors),
-                        radius, ptr, static_cast<size_t>(cap) / sizeof(float));
+                        radius, static_cast<unsigned int>(projection), ptr,
+                        static_cast<size_t>(cap) / sizeof(float));
 }
 
 /// Writes the matching triangle indices into a direct ShortBuffer. Returns the

@@ -679,9 +679,14 @@ class MainActivity : ComponentActivity() {
             // depends on how long the helper took.
             captureWhenDrawn(into, 0)
         }
-        intent.getIntExtra(EXTRA_PANORAMA_PROJECTION, -1).takeIf { it in 0..3 }?.let {
-            Log.i("UxSpace/Main", "debug: projection $it")
-            WorkspaceController.setPanoramaProjection(it)
+        // Only for a projection change with no file behind it — switching what
+        // is already playing. When a file is being opened, the projection rides
+        // in its source instead; see [playIfPanorama].
+        if (intent.action != Intent.ACTION_VIEW) {
+            intent.getIntExtra(EXTRA_PANORAMA_PROJECTION, -1).takeIf { it in 0..3 }?.let {
+                Log.i("UxSpace/Main", "debug: projection $it")
+                WorkspaceController.setPanoramaProjection(it)
+            }
         }
         intent.getIntExtra(EXTRA_DISPLAY_MODE, -1).takeIf { it > 0 }?.let {
             Log.i("UxSpace/Main", "debug: display mode 0x%02X".format(it))
@@ -717,7 +722,18 @@ class MainActivity : ComponentActivity() {
         // guessing from the file name — nothing in Android's media APIs exposes
         // the `st3d` box the packing is actually recorded in.
         val declared = intent.getIntExtra(EXTRA_PANORAMA_LAYOUT, -1)
+        // The projection belongs in the source, not in a separate call to the
+        // controller. Setting it on the side looked like it worked and did not:
+        // starting playback applies the source's own projection afterwards and
+        // overwrites whatever was asked for, so a file forced to a cube map
+        // played as a flat screen with no complaint from anything.
+        val declaredProjection = intent.getIntExtra(EXTRA_PANORAMA_PROJECTION, -1)
         val source = guessed.copy(
+            projection = if (declaredProjection in 0..3) {
+                declaredProjection
+            } else {
+                guessed.projection
+            },
             layout = if (declared in 0..4) declared else guessed.layout,
             swapEyes = intent.getBooleanExtra(EXTRA_SWAP_EYES, guessed.swapEyes),
             anaglyphPair = intent.getIntExtra(EXTRA_ANAGLYPH_PAIR, -1)

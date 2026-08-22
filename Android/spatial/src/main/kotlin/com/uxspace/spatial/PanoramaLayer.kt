@@ -412,6 +412,15 @@ class PanoramaLayer(private val context: Context) {
         uRowHeight = GLES20.glGetUniformLocation(program, "uRowHeight")
         uRowParity = GLES20.glGetUniformLocation(program, "uRowParity")
         uChannelMix = GLES20.glGetUniformLocation(program, "uChannelMix")
+        // A location of -1 means the name is not in the linked program, and
+        // glUniform on -1 is silently ignored — so a typo or a uniform the
+        // compiler decided was unused disables a whole feature with no error
+        // anywhere. Worth one line at startup.
+        Log.i(
+            TAG,
+            "uniforms: mvp=$uMvp texMatrix=$uTexMatrix uvWindow=$uUvWindow " +
+                "rowHeight=$uRowHeight rowParity=$uRowParity channelMix=$uChannelMix",
+        )
 
         if (!uploadSphere()) return
 
@@ -537,6 +546,16 @@ class PanoramaLayer(private val context: Context) {
         // The two packings a texture window cannot express. Both uniforms are
         // zero for every other packing, which is the shader's own idle path.
         val interleaved = layout == NativeGlasses.PANO_ROW_INTERLEAVED && frameHeight > 1
+        if (layout != loggedLayout) {
+            loggedLayout = layout
+            Log.i(
+                TAG,
+                "packing ${PanoramaCatalogue.layoutLabel(layout)}: " +
+                    "frame ${frameWidth}x$frameHeight, " +
+                    "rows ${if (interleaved) frameHeight else 0}, " +
+                    "anaglyph ${layout == NativeGlasses.PANO_ANAGLYPH}",
+            )
+        }
         GLES20.glUniform1f(uRowHeight, if (interleaved) frameHeight.toFloat() else 0f)
         GLES20.glUniform1f(uRowParity, sourceEye.toFloat())
         if (layout == NativeGlasses.PANO_ANAGLYPH) {
@@ -549,6 +568,7 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
         GLES20.glUniform1i(uTexture, 0)
+        setFiltering(interleaved)
 
         if (meshes != null) {
             // The file's own geometry. Its winding is whatever the camera vendor
@@ -594,8 +614,42 @@ class PanoramaLayer(private val context: Context) {
         cachedWindowKey = key
     }
 
+    /**
+     * Nearest sampling while row-interleaved, linear the rest of the time.
+     *
+     * Interleaving is the one packing where a neighbouring texel is not a
+     * neighbouring part of the picture but *the other eye*. The shader aims at
+     * the middle of the row it wants, and then the external texture's own
+     * transform — a crop of a fraction of a pixel, which every decoder applies
+     * — moves the sample just off centre. Linear filtering obligingly blends in
+     * the row next door, and both eyes appear at once, ghosted. That is exactly
+     * what it did.
+     *
+     * Nearest costs the smoothing everywhere else, which is why it is not
+     * simply left on: a sphere magnifies its texture wherever somebody zooms
+     * in, and nearest makes 4K footage look like a mosaic. So it is switched
+     * per draw, which is one GL call against a state the driver is already
+     * touching.
+     */
+    private fun setFiltering(nearest: Boolean) {
+        if (nearest == filteringIsNearest) return
+        filteringIsNearest = nearest
+        val mode = if (nearest) GLES20.GL_NEAREST else GLES20.GL_LINEAR
+        GLES20.glTexParameteri(
+            GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, mode,
+        )
+        GLES20.glTexParameteri(
+            GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, mode,
+        )
+    }
+
+    private var filteringIsNearest = false
+
     /** Which `(layout, eye)` [uvWindow] currently holds; -1 when unset. */
     private var cachedWindowKey = -1
+
+    /** The packing last reported, so the line appears once rather than per frame. */
+    private var loggedLayout = -1
 
     /** The anaglyph channel weights for one eye, cached the same way. */
     private val mix = FloatArray(3)

@@ -40,7 +40,11 @@ class WorkspacePresentation(
         WorkspaceController.register(view.workspaceRenderer)
         // On the VITURE glasses the field-of-view edges are hard to see, so render into a
         // centred band; a plain external display can use its whole height.
-        WorkspaceController.setScreenBand(if (GlassesUsb.isConnected(context)) 0.83f else 1.0f)
+        val onGlasses = GlassesUsb.isConnected(context)
+        WorkspaceController.setScreenBand(if (onGlasses) 0.83f else 1.0f)
+        // The glasses' per-eye shape is known and fixed; the surface's is
+        // whatever Android decided this time.
+        view.workspaceRenderer.setGlassesPanel(onGlasses)
         // Drive the camera from the glasses' head pose, so the screens stay world-fixed.
         // The pose-stream watchdog inside HeadTracking flips the controller's
         // headTrackingActive flag on start/stop transitions, which (a) ungrays the FREE
@@ -58,7 +62,13 @@ class WorkspacePresentation(
                 // come on, so there is nothing to say to it until they arrive.
                 // Doing this in onCreate sent the command into a closed session
                 // and got a quiet -1 back.
-                if (streaming) choosePreferredMode()
+                //
+                // Asking it to change re-enumerates the display and builds a new
+                // Presentation, which picks its mode from the list the panel
+                // offers *then* — so there is nothing more to do here.
+                if (streaming && !reconcilePanelWithRenderer(WorkspaceController.isStereo)) {
+                    choosePreferredMode()
+                }
             }
             tracking.start()
         }
@@ -87,11 +97,6 @@ class WorkspacePresentation(
      */
     private fun choosePreferredMode() {
         val stereo = WorkspaceController.isStereo
-        // Asking the panel to change re-enumerates the display and builds a new
-        // Presentation, which will choose a mode from the list the panel offers
-        // *then*. Choosing one from the current list would be choosing from a
-        // list about to be replaced.
-        if (reconcilePanelWithRenderer(stereo)) return
         // The frame the panel wants: one picture per eye in 2D, two side by side
         // in stereo. Not the largest mode on offer — 3840x2160 is also 16:9 and
         // would be chosen by size, then thrown away scaling down to a panel that
@@ -99,16 +104,32 @@ class WorkspacePresentation(
         val targetAspect = if (stereo) 2f * PANEL_ASPECT else PANEL_ASPECT
         val wanted = display.supportedModes
             .filter { it.physicalHeight >= PANEL_HEIGHT }
+            .filter {
+                // Only a mode the panel can show as it stands. A 3840x2160 mode
+                // is offered and is also 16:9, and asking for it gives a surface
+                // twice as tall as the panel scans: the compositor squashes it
+                // back, but the render was built for the wrong shape, so the
+                // world comes out stretched sideways. Once such a request is
+                // stored it survives the mode changes that follow, which is how
+                // it went unnoticed.
+                it.physicalHeight == PANEL_HEIGHT
+            }
             .minWithOrNull(
                 compareBy(
                     { kotlin.math.abs(it.physicalWidth.toFloat() / it.physicalHeight - targetAspect) },
-                    { it.physicalWidth.toLong() * it.physicalHeight },
                     { -it.refreshRate },
                 ),
             )
-            ?: return
 
         val current = display.mode
+        if (wanted == null) {
+            // Nothing on offer fits. Withdrawing any earlier request matters more
+            // than making a new one: the stored preference was chosen from a list
+            // the panel has since replaced.
+            android.util.Log.i(TAG, "no mode ${PANEL_HEIGHT} high on offer; clearing the request")
+            WorkspaceController.requestDisplayMode(display.displayId, 0, 0, 0f)
+            return
+        }
         if (wanted.modeId == current.modeId) return
         android.util.Log.i(
             TAG,
@@ -135,26 +156,55 @@ class WorkspacePresentation(
      * renegotiates the video link.
      */
     private fun reconcilePanelWithRenderer(stereo: Boolean): Boolean {
-        val mode = display.mode
-        if (mode.physicalHeight <= 0) return false
-        val panelIsSplit = mode.physicalWidth.toFloat() / mode.physicalHeight >= 1.5f * PANEL_ASPECT
-        if (panelIsSplit == stereo) return false
+        // What the panel is in, not what the display looks like. The display's
+        // shape means nothing while it renegotiates, and reading it then made
+        // every new Presentation decide the panel disagreed and switch it again,
+        // round and round.
+        WorkspaceController.observePanelMode(com.uxspace.glasses.NativeGlasses.getDisplayMode())
         val wanted = if (stereo) {
             WorkspaceController.DISPLAY_MODE_SBS_3D
         } else {
             WorkspaceController.DISPLAY_MODE_2D
         }
+        if (WorkspaceController.panelMode == wanted) return false
         android.util.Log.i(
             TAG,
-            "panel is ${if (panelIsSplit) "split" else "whole"} but the renderer is " +
-                "${if (stereo) "stereo" else "mono"}; asking for 0x%02X".format(wanted),
+            "panel is in 0x%02X but the renderer is %s; asking for 0x%02X".format(
+                WorkspaceController.panelMode,
+                if (stereo) "stereo" else "mono",
+                wanted,
+            ),
         )
+        // Anything asked for before was chosen from the list the panel offered
+        // *then*, and it is about to offer a different one. Leaving a stale
+        // preference in place is how the display ends up in a mode nobody
+        // currently wants.
+        WorkspaceController.requestDisplayMode(display.displayId, 0, 0, 0f)
         WorkspaceController.setPanelDisplayMode(wanted)
         return true
     }
 
+    /**
+     * Re-checks the display's mode after it has changed under us.
+     *
+     * Android picks a mode of its own when the glasses re-advertise, and it does
+     * not pick the one the panel shows: after a switch into side-by-side it
+     * settled on a logical 3840x2160 over a panel scanning 3840x1080, which
+     * makes every viewport half as wide as it should be and the world twice as
+     * large. Nothing looked again, because the only check ran once at startup.
+     */
+    override fun onDisplayChanged() {
+        super.onDisplayChanged()
+        choosePreferredMode()
+    }
+
     override fun onStart() {
         super.onStart()
+        // Choosing a mode needs only the display's own list and the helper, not
+        // the glasses' USB session — so it happens as soon as there is a window,
+        // rather than waiting for poses. Idempotent: it returns at once when the
+        // display is already where it should be.
+        choosePreferredMode()
         surfaceView?.onResume()
     }
 

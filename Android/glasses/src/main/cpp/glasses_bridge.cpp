@@ -654,4 +654,16 @@ Java_com_uxspace_glasses_NativeGlasses_screenVertexCount(JNIEnv *, jobject, jint
     return static_cast<jint>(xr_screen_vertex_count(static_cast<unsigned int>(segments)));
 }
 
+/// The display mode the glasses reported when the session opened, or -1.
+///
+/// Read once, at open time, because the reader thread owns the transport from
+/// then on. Enough to know which state the panel came back in after a restart,
+/// which is the thing that cannot be inferred from the display: mid-negotiation
+/// it is whatever it happens to be.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getDisplayMode(JNIEnv *, jobject) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    return t == nullptr ? -1 : xr_display_mode(t);
+}
+
 } // extern "C"

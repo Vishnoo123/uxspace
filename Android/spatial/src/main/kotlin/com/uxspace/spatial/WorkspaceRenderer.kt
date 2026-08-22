@@ -1032,6 +1032,11 @@ class WorkspaceRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        // Worth saying out loud: everything about how large the world looks is
+        // derived from this, and a surface that did not follow the display into
+        // its side-by-side mode looks exactly like a camera with the wrong field
+        // of view.
+        Log.i("UxSpace/Frames", "surface ${width}x$height (stereo=$stereo)")
         surfaceWidth = width
         surfaceHeight = height
         applyBand()
@@ -1279,9 +1284,40 @@ class WorkspaceRenderer(
         GLES20.glViewport(originX, 0, width, surfaceHeight)
     }
 
+    /**
+     * The shape one eye's picture is *displayed* at — which is not the shape of
+     * the pixels it is rendered into.
+     *
+     * The surface is scaled onto the panel whatever size it happens to be, and
+     * Android chooses that size itself: after a switch into side-by-side it
+     * settled on a logical 3840x2160 over a panel scanning 3840x1080. Deriving
+     * the projection from those pixels gave each eye an aspect of 0.89 where the
+     * panel shows 1.78, so the world came out twice as wide as it should be and
+     * only its middle fitted on screen.
+     *
+     * The panel's own shape does not move. One eye of these glasses is 16:9,
+     * whether the frame carrying it is 1920 or 3840 or 7680 wide, so that is
+     * what the camera is built for. Resolution then decides sharpness and
+     * nothing else — which is the only thing it should decide.
+     *
+     * A plain external display, with no glasses attached, has no such promise
+     * and is taken at its word.
+     */
     private fun fullViewportAspect(): Float {
+        if (glassesPanel) return GLASSES_EYE_ASPECT
         val width = if (stereo) surfaceWidth / 2 else surfaceWidth
         return if (surfaceHeight > 0) width.toFloat() / surfaceHeight else 1f
+    }
+
+    /**
+     * Whether the surface is on the glasses, whose per-eye shape is known, as
+     * opposed to some other external display.
+     */
+    @Volatile private var glassesPanel = false
+
+    /** Told by the Presentation, which is the thing that knows what it is on. */
+    fun setGlassesPanel(onGlasses: Boolean) {
+        glassesPanel = onGlasses
     }
 
     /**
@@ -4134,6 +4170,9 @@ class WorkspaceRenderer(
 
         /** [drawEye] argument for a single image covering the whole surface. */
         const val MONO = -1
+
+        /** One eye of the glasses, whatever resolution is carrying it. */
+        const val GLASSES_EYE_ASPECT = 16f / 9f
 
         /**
          * Default head-motion prediction, in seconds. Roughly a frame and a half

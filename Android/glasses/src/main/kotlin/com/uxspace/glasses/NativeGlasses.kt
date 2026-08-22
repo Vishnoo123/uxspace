@@ -77,6 +77,15 @@ object NativeGlasses {
     external fun getVolume(): Int
     external fun getFilm(): Int
 
+    /**
+     * The display mode the glasses reported when the session opened, or -1.
+     *
+     * Read once, at open time. Enough to know which state the panel came back in
+     * after a restart — which is the one thing the display itself cannot say,
+     * because mid-negotiation it is whatever it happens to be.
+     */
+    external fun getDisplayMode(): Int
+
     // Phone as a pointer ------------------------------------------------------
     //
     // Additions of this fork. The glasses give the head, the phone gives the

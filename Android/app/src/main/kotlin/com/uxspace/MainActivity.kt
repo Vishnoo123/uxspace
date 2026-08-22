@@ -169,6 +169,10 @@ class MainActivity : ComponentActivity() {
         private fun syncUnlessProbing() {
             if (com.uxspace.spatial.DisplayModeProbe.running) return
             syncGlasses()
+            // A display that changed mode without changing identity keeps its
+            // Presentation, so syncGlasses does nothing — but the mode it is now
+            // in may not be the one the panel shows.
+            presentation?.onDisplayChanged()
         }
     }
 
@@ -282,7 +286,24 @@ class MainActivity : ComponentActivity() {
     private var lastKnownKeyboardIds: Set<Int> = emptySet()
     private var pendingKeyboardRescan: Runnable? = null
 
-    private val privilegeListener: () -> Unit = { runOnUiThread { renderStatus() } }
+    /**
+     * Re-checks for the glasses whenever the helper's state moves.
+     *
+     * The workspace needs the helper for its trusted virtual displays, and the
+     * helper takes seconds to come up — longer if it has to bootstrap itself
+     * over ADB. If the glasses were already attached when the app started, the
+     * one sync that ran happened before the helper was ready and nothing ever
+     * looked again: the glasses stayed dark until something else moved.
+     */
+    private val privilegeListener: () -> Unit = {
+        runOnUiThread {
+            renderStatus()
+            if (PrivilegedService.state == State.READY && presentation == null) {
+                Log.i("UxSpace/Main", "helper became ready — looking for the glasses again")
+                syncGlasses()
+            }
+        }
+    }
 
     /**
      * Result-launcher for POST_NOTIFICATIONS (API 33+). The notification path is the

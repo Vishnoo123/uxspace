@@ -884,9 +884,7 @@ object WorkspaceController {
     fun setStereo(enabled: Boolean) {
         stereoState = enabled
         renderer?.setStereo(enabled)
-        val mode = if (enabled) DISPLAY_MODE_SBS_3D else DISPLAY_MODE_2D
-        runCatching { NativeGlasses.setDisplayMode(mode) }
-            .onFailure { Log.w(TAG, "could not switch the panel to 0x%02X".format(mode), it) }
+        setPanelDisplayMode(if (enabled) DISPLAY_MODE_SBS_3D else DISPLAY_MODE_2D)
         stereoListeners.forEach { it() }
     }
 
@@ -898,13 +896,40 @@ object WorkspaceController {
      * For putting the panel back in step with the renderer after a restart —
      * see [WorkspacePresentation]. Use [setStereo] to change both together.
      */
+    /**
+     * The mode the panel is believed to be in.
+     *
+     * Believed rather than observed: the display's own shape is unreliable while
+     * it renegotiates, and reading it back then produced a loop where every new
+     * Presentation decided the panel disagreed with the renderer and switched it
+     * again. Seeded from what the glasses report at session start, and updated
+     * whenever a mode is sent.
+     */
+    @Volatile
+    private var panelModeState = DISPLAY_MODE_2D
+
+    val panelMode: Int get() = panelModeState
+
+    /** Seeds [panelMode] from what the device said when the session opened. */
+    internal fun observePanelMode(mode: Int) {
+        if (mode <= 0) return
+        if (mode != panelModeState) {
+            Log.i(TAG, "panel came back in 0x%02X".format(mode))
+            panelModeState = mode
+        }
+    }
+
     internal fun setPanelDisplayMode(mode: Int): Boolean {
         val result = runCatching { NativeGlasses.setDisplayMode(mode) }
             .onFailure { Log.w(TAG, "could not set the panel to 0x%02X".format(mode), it) }
             .getOrDefault(-1)
         // A negative result means there is no open session to send it on, which
         // is silent unless it is said out loud — and it was, for a while.
-        if (result != 0) Log.w(TAG, "panel refused 0x%02X (%d)".format(mode, result))
+        if (result != 0) {
+            Log.w(TAG, "panel refused 0x%02X (%d)".format(mode, result))
+        } else {
+            panelModeState = mode
+        }
         return result == 0
     }
 

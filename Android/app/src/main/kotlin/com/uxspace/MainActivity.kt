@@ -921,6 +921,10 @@ class MainActivity : ComponentActivity() {
     /** Show the workspace on the glasses while they are connected; refresh the active scene. */
     private fun syncGlasses() {
         val display = GlassesDisplay.find(this)
+        // Before anything else, and whether or not the workspace comes up: the
+        // glasses are attached, so the phone must not fall asleep. Doing this
+        // first is the whole point — see [keepPhoneScreenAwake].
+        keepPhoneScreenAwake(display != null)
         if (display != null) {
             val current = presentation
             if (current == null || !current.isShowing ||
@@ -935,6 +939,9 @@ class MainActivity : ComponentActivity() {
                     // succeeds. Don't log a full stack trace as if it were a crash.
                     Log.w("UxSpace/Main", "presentation rejected (display not trusted yet): ${e.message}")
                     null
+                } catch (e: android.view.WindowManager.InvalidDisplayException) {
+                    reportDisplayRefused(e)
+                    null
                 } catch (e: Exception) {
                     Log.e("UxSpace/Main", "could not show workspace on the glasses", e)
                     null
@@ -944,11 +951,6 @@ class MainActivity : ComponentActivity() {
             // safety net that force-stops launched apps if the activity is taken away
             // without the presentation's own dismiss cleanup running first.
             setWorkspaceServiceRunning(presentation != null)
-            // The phone's screen must not sleep while the glasses are in use —
-            // sleeping takes their display with it — but it stays lit and usable,
-            // because it is the trackpad and the control panel. Blanking on top
-            // of that is opt-in.
-            keepPhoneScreenAwake(presentation != null)
             if (WorkspaceSettings.blankPhoneScreen()) {
                 screenBlanker.setBlanked(presentation != null)
             }
@@ -963,20 +965,96 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Holds the phone's screen awake while the workspace is on the glasses.
+     * Explains a refused workspace, because the platform's own reason for it is
+     * unrecognisable.
      *
-     * This is the part that matters. The screen going to sleep under a power
-     * saving setting takes the external display with it, the workspace
-     * disappears, and getting it back means waking the phone — which is exactly
-     * what happened during testing. The flag costs nothing; the phone stays lit
-     * and usable.
+     * Android throws `InvalidDisplayException` saying "the specified display can
+     * not be found" for a display that is plainly there and listed a line
+     * earlier in this same log. What it means is in the system log rather than
+     * the exception: *"Attempted to add presentation window to a non-suitable
+     * display."*
+     *
+     * The usual cause is the phone driving the glasses as a second desktop
+     * rather than as a second screen. In that mode the display carries its own
+     * wallpaper, its own notification shade and its own display group, and a
+     * [android.app.Presentation] — which is the whole workspace — is refused by
+     * design, because the display is not a presentation target any more.
+     *
+     * Extending is a reasonable thing to want and the workspace does not
+     * support it yet. What is not reasonable is failing with a sentence that
+     * sends someone looking for a loose cable, so the setting behind it is
+     * named here.
+     */
+    private fun reportDisplayRefused(cause: Exception) {
+        // Readable by any app; 1 mirrors the built-in screen, 0 extends.
+        val mirroring = android.provider.Settings.Secure.getInt(
+            contentResolver, "mirror_built_in_display", 1,
+        )
+        if (mirroring == 0) {
+            Log.e(
+                "UxSpace/Main",
+                "the glasses are attached but set to extend the phone's screen " +
+                    "rather than mirror it, and the workspace cannot be shown on a " +
+                    "display in that mode. Switch the external display to mirroring " +
+                    "(Settings > Display, or Secure.mirror_built_in_display=1).",
+            )
+        } else {
+            Log.e("UxSpace/Main", "the glasses refused the workspace window", cause)
+        }
+    }
+
+    /**
+     * Holds the phone's screen awake for as long as the glasses are attached.
+     *
+     * The phone's screen going to sleep takes the external display with it, and
+     * that is not recoverable from where it leaves you: the workspace lives in
+     * a [android.app.Presentation], a Presentation needs a display, and the
+     * display is gone. So the screen has to be held **before** the workspace
+     * exists, not once it does.
+     *
+     * Tying this to the presentation instead — which is what it did first — is
+     * a deadlock with an obvious shape once seen. Screen sleeps, display dies,
+     * presentation cannot be built, so the flag is never set, so the screen is
+     * free to sleep. Attaching the glasses is the condition; whether the
+     * workspace came up is not.
+     *
+     * This does not defeat the battery saver, and is not meant to. It stops the
+     * *timeout*; a phone that shuts its screen off because it is nearly flat is
+     * telling the truth, and the answer to that is a charger — see
+     * [reportPowerSaving].
      */
     private fun keepPhoneScreenAwake(awake: Boolean) {
+        if (awake == screenHeldAwake) return
+        screenHeldAwake = awake
         if (awake) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            reportPowerSaving()
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    private var screenHeldAwake = false
+
+    /**
+     * Says so in the log when the battery saver is on, because it changes what
+     * the glasses do and nothing else says why.
+     *
+     * The saver turns on by itself at a battery level the owner chose, and its
+     * policy includes quick doze — the screen goes off and the device drops
+     * straight into idle rather than lingering. Holding the screen on postpones
+     * that, and on a phone that is also powering a pair of glasses from its own
+     * battery it postpones it into a flat battery. Worth a line that names the
+     * cause, so a display that went dark is not mistaken for a bug in here.
+     */
+    private fun reportPowerSaving() {
+        val power = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
+        if (!power.isPowerSaveMode) return
+        Log.w(
+            "UxSpace/Main",
+            "battery saver is on: the screen is being held awake, but the phone " +
+                "is also powering the glasses. Plug in a charger.",
+        )
     }
 
     private var workspaceServiceRunning = false

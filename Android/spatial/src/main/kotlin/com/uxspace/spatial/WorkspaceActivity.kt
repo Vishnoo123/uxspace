@@ -145,11 +145,14 @@ class WorkspaceActivity : Activity() {
         // headTrackingActive flag on start/stop transitions, which (a) ungrays the FREE
         // toggle in the toolbars and (b) auto-reverts to PINNED when DOF dies.
         val renderer = view.workspaceRenderer
+        val simulate = WorkspaceController.simulatedHeadMotion
         headTracking = HeadTracking(
             this,
             onPose = { w, x, y, z -> renderer.setHeadPose(w, x, y, z) },
             onPosition = { x, y, z -> renderer.setHeadPosition(x, y, z) },
             use6Dof = { WorkspaceController.carina6Dof },
+            simulate = simulate >= 0,
+            simulatedMotion = simulate.coerceAtLeast(0),
         ).also { tracking ->
             tracking.onStreamingChanged = { streaming ->
                 WorkspaceController.headTrackingActive = streaming

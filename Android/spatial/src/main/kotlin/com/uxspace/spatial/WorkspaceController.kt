@@ -834,6 +834,25 @@ object WorkspaceController {
         renderer?.refreshPanoramaPosition()
     }
 
+    /**
+     * Whether to drive the view from simulated head motion when no glasses are
+     * attached, and what that head should do: 0 still, 1 turning steadily,
+     * 2 turning and then stopping. Negative for off.
+     *
+     * Off unless asked for. A simulated pose stream that started itself because
+     * a cable was loose would look exactly like working glasses, and head
+     * tracking that is not connected to a head is worse than none — so this is
+     * a deliberate act, set before the workspace starts.
+     *
+     * What it is *for* is the cases a person cannot produce on demand. Nobody
+     * can turn their head at exactly forty-five degrees a second for two
+     * seconds and then stop dead, and that is precisely the motion that shows
+     * whether prediction leads correctly and whether it springs back at the
+     * end.
+     */
+    @Volatile
+    var simulatedHeadMotion: Int = -1
+
     /** What is playing, for the interface to name. */
     val panoramaLabel: String? get() = openPanoramaSource?.label
 

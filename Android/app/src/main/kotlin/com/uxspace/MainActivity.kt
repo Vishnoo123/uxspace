@@ -664,6 +664,12 @@ class MainActivity : ComponentActivity() {
      */
     private fun applyDebugOverrides(intent: Intent) {
         if (!BuildConfig.DEBUG) return
+        intent.getIntExtra(EXTRA_SIMULATED_MOTION, -1).takeIf { it in 0..2 }?.let {
+            Log.i("UxSpace/Main", "debug: simulating a head that is ${
+                when (it) { 1 -> "turning"; 2 -> "turning then stopping"; else -> "still" }
+            }")
+            WorkspaceController.simulatedHeadMotion = it
+        }
         intent.getIntExtra(EXTRA_SIMULATE_GLASSES, -1).takeIf { it in 0..2 }?.let { mode ->
             requestedStandIn = mode
             applyStandIn()

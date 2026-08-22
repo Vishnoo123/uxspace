@@ -65,6 +65,16 @@ object NativeGlasses {
      */
     external fun getPose(): FloatArray
 
+    /**
+     * The same, written into a caller-owned array of at least seven floats.
+     * Returns the number written, or 0 when nothing is tracking.
+     *
+     * Preferred anywhere running at the pose rate. The allocating form puts a
+     * hundred and twenty arrays a second into the heap the GL thread collects
+     * from, and the collection is felt as a dropped frame.
+     */
+    external fun getPoseInto(out: FloatArray): Int
+
     /** True once, when a pose has arrived since the previous call. */
     external fun isPoseFresh(): Boolean
 
@@ -167,8 +177,23 @@ object NativeGlasses {
     /** Vertices [panoMesh] will write for this tessellation. */
     external fun panoVertexCount(rings: Int, sectors: Int): Int
 
-    /** Indices [panoIndices] will write for this tessellation. */
+    /**
+     * How many indices to make room for. An upper bound, not an exact count:
+     * how many of the polar triangles collapse depends on the bounds. Draw with
+     * what [panoIndices] returns.
+     */
     external fun panoIndexCount(rings: Int, sectors: Int): Int
+
+    /**
+     * Writes `[top, bottom, left, right]` — the proportion of the sphere a
+     * projection leaves uncovered on each side. Returns 0, or -1 for a
+     * projection that is not a patch of a sphere.
+     *
+     * Converting here, once, means everything downstream deals in bounds. A
+     * file that states its own coverage in an `equi` box and one that merely
+     * says "180" then travel the same path instead of two.
+     */
+    external fun panoBounds(projection: Int, out: FloatArray): Int
 
     /**
      * Writes an inside-out UV sphere into [out] as interleaved
@@ -178,26 +203,72 @@ object NativeGlasses {
      * The sphere is wound counter-clockwise as seen from its centre, so back-face
      * culling can stay enabled while the panorama is drawn.
      *
-     * [projection] is [PANO_EQUIRECT_360] or [PANO_EQUIRECT_180].
+     * [bounds] is `[top, bottom, left, right]` as [panoBounds] writes them, or
+     * null for the whole sphere.
      */
     external fun panoMesh(
         rings: Int,
         sectors: Int,
         radius: Float,
-        projection: Int,
+        bounds: FloatArray?,
+        out: java.nio.Buffer,
+    ): Int
+
+    /**
+     * Triangle indices for the same tessellation and bounds. Returns the count,
+     * which is larger for a cropped sphere than a full one — the polar rows of
+     * a full sphere collapse to a point and half of each is dropped.
+     */
+    external fun panoIndices(
+        rings: Int,
+        sectors: Int,
+        bounds: FloatArray?,
+        out: java.nio.Buffer,
+    ): Int
+
+    /** Vertices [cubeMesh] will write for this tessellation. */
+    external fun cubeVertexCount(cells: Int): Int
+
+    /** Indices [cubeIndices] will write for this tessellation. */
+    external fun cubeIndexCount(cells: Int): Int
+
+    /**
+     * Writes the six faces of a cube map into [out], in the order and
+     * orientation the `cbmp` box's layout 0 packs them. Returns the vertex
+     * count, or -1.
+     *
+     * [padding] is the box's pixel padding divided by the pixel width of one
+     * face — the caller has the frame's dimensions and the driver does not.
+     */
+    external fun cubeMesh(
+        cells: Int,
+        radius: Float,
+        padding: Float,
         out: java.nio.Buffer,
     ): Int
 
     /** Triangle indices for the same tessellation. Returns the count, or -1. */
-    external fun panoIndices(rings: Int, sectors: Int, out: java.nio.Buffer): Int
+    external fun cubeIndices(cells: Int, out: java.nio.Buffer): Int
 
     /**
      * Writes `[uScale, uOffset, vScale, vOffset]` — the half of a stereo frame
      * one eye samples. [layout] is [PANO_MONO], [PANO_OVER_UNDER] or
      * [PANO_SIDE_BY_SIDE]; [eye] is 0 for left, 1 for right. Mono yields the
      * identity, so one shader serves both cases.
+     *
+     * [PANO_ANAGLYPH] and [PANO_ROW_INTERLEAVED] also yield the identity:
+     * both eyes cover the whole frame and what separates them is resolved per
+     * pixel, not by a window.
      */
     external fun panoUvWindow(layout: Int, eye: Int, out: FloatArray): Int
+
+    /**
+     * Writes the three colour-channel weights one eye's picture survives in,
+     * for an anaglyph frame. [pair] is [ANAGLYPH_RED_CYAN],
+     * [ANAGLYPH_GREEN_MAGENTA] or [ANAGLYPH_YELLOW_BLUE]; [eye] is 0 for left.
+     * Returns 0, or -1.
+     */
+    external fun anaglyphMix(pair: Int, eye: Int, out: FloatArray): Int
 
     /**
      * Writes the panorama view-projection for head orientation `[w, x, y, z]`
@@ -266,6 +337,66 @@ object NativeGlasses {
     //
     // The handle lives from [meshParse] to [meshFree], which bracket one upload.
 
+    // Library listings --------------------------------------------------------
+    //
+    // A browse answers with hundreds of entries, each needing a geometry and a
+    // packing worked out from its name, its stereo mode and its frame size. The
+    // whole listing crosses in one call, in buffers neither side copies.
+
+    /**
+     * Reads a listing. [blob] holds every name and stereo mode end to end as
+     * UTF-8; [meta] describes each entry in [LIBRARY_META_WORDS] words —
+     * name offset, name length, mode offset, mode length, width, height; [out]
+     * receives one packed format each.
+     *
+     * Returns the number written, or -1. Nothing is written at all if the
+     * description is inconsistent: a listing read halfway cannot be told from
+     * one read fully.
+     *
+     * All three must be direct buffers in native byte order.
+     */
+    external fun libraryInfer(
+        blob: java.nio.Buffer?,
+        meta: java.nio.Buffer,
+        out: java.nio.Buffer,
+    ): Int
+
+    /**
+     * Starts measuring, on a thread of its own, whether splitting a listing
+     * across cores pays on this machine. Returns at once.
+     *
+     * Worth calling once at startup and never again. Until it finishes,
+     * listings are read on one core, which on the hardware this was written for
+     * is the right answer anyway — but the next generation gets to disagree
+     * without anybody editing a constant.
+     */
+    external fun libraryCalibrate()
+
+    /**
+     * Writes `[threshold, threads]` — what that measurement decided, or
+     * `[-1, 1]` until it has. For logging; nothing depends on it.
+     */
+    external fun libraryPlan(out: IntArray): Int
+
+    /** The same for a single entry, packed the same way. */
+    external fun libraryInferOne(
+        name: ByteArray?,
+        stereoMode: ByteArray?,
+        width: Int,
+        height: Int,
+    ): Int
+
+    /**
+     * What a `proj` box says, without building anything: [PROJ_EQUIRECT],
+     * [PROJ_CUBEMAP], [PROJ_MESH], or -1 when it says nothing readable.
+     *
+     * [out] receives four floats whose meaning follows the return value:
+     * `[top, bottom, left, right]` bounds for equirectangular, `[layout,
+     * padding, 0, 0]` for a cube map, zeroes for a mesh. The mesh itself still
+     * comes from [meshParse]; this is the cheap question asked first.
+     */
+    external fun projKind(projectionData: ByteArray, out: FloatArray): Int
+
     /**
      * Parses a `proj` box — `Format.projectionData` from ExoPlayer. Returns a
      * handle, or 0 when the box carries no mesh this can read.
@@ -305,6 +436,43 @@ object NativeGlasses {
     /** Left eye in the left half of the frame, right eye in the right. */
     const val PANO_SIDE_BY_SIDE: Int = 2
 
+    /**
+     * Both eyes in every pixel, separated by colour. Only the brightness of
+     * each eye's picture survives; see [anaglyphMix].
+     */
+    const val PANO_ANAGLYPH: Int = 3
+
+    /** Eyes on alternating rows of the frame. */
+    const val PANO_ROW_INTERLEAVED: Int = 4
+
+    /**
+     * Left eye red, right eye cyan — the pair almost all anaglyph material
+     * uses, because red-cyan glasses are worn with the red lens over the left
+     * eye.
+     *
+     * Matroska labels this one "anaglyph (cyan/red)", which read as
+     * left-then-right says the opposite. The label is mapped onto this rather
+     * than believed: the pixels of an actual encode disagree with it. A file
+     * that really is the other way round is handled by swapping the eyes.
+     */
+    const val ANAGLYPH_RED_CYAN: Int = 0
+
+    const val ANAGLYPH_GREEN_MAGENTA: Int = 1
+
+    const val ANAGLYPH_YELLOW_BLUE: Int = 2
+
+    /** [projKind]: an equirectangular image over the bounds it wrote out. */
+    const val PROJ_EQUIRECT: Int = 0
+
+    /** [projKind]: six cube faces, with the layout and padding it wrote out. */
+    const val PROJ_CUBEMAP: Int = 1
+
+    /** [projKind]: geometry the file carries itself; fetch it with [meshParse]. */
+    const val PROJ_MESH: Int = 2
+
+    /** Words of description per entry in a [libraryInfer] batch. */
+    const val LIBRARY_META_WORDS: Int = 6
+
     /** The footage covers the whole sphere. */
     const val PANO_EQUIRECT_360: Int = 0
 
@@ -320,4 +488,11 @@ object NativeGlasses {
      * room. What most video is, and what a sphere smears across the world.
      */
     const val PANO_FLAT: Int = 2
+
+    /**
+     * Six cube faces packed into one frame, as the `cbmp` box's layout 0 packs
+     * them. Spends its pixels far more evenly than an equirectangular image,
+     * which crowds them into the poles and starves the horizon.
+     */
+    const val PANO_CUBEMAP: Int = 3
 }

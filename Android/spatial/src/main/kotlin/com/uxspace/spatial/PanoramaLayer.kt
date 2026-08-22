@@ -63,12 +63,56 @@ class PanoramaLayer(private val context: Context) {
     /** Where a panorama comes from, and how its frame is packed. */
     data class Source(
         val uri: Uri,
-        /** [NativeGlasses.PANO_MONO], `PANO_OVER_UNDER` or `PANO_SIDE_BY_SIDE`. */
+        /**
+         * [NativeGlasses.PANO_MONO], `PANO_OVER_UNDER`, `PANO_SIDE_BY_SIDE`,
+         * `PANO_ANAGLYPH` or `PANO_ROW_INTERLEAVED`.
+         */
         val layout: Int,
         val label: String,
-        /** [NativeGlasses.PANO_EQUIRECT_360] or `PANO_EQUIRECT_180`. */
+        /**
+         * [NativeGlasses.PANO_EQUIRECT_360], `PANO_EQUIRECT_180`, `PANO_FLAT`
+         * or `PANO_CUBEMAP`.
+         */
         val projection: Int = NativeGlasses.PANO_EQUIRECT_360,
-    )
+        /**
+         * Whether the two eyes are the other way round from what the packing
+         * usually means — the `right_left`, `bottom_top` and `_rl` variants.
+         *
+         * A swap rather than a packing of its own, because that is what it is:
+         * the frame is split identically and only the labels differ. It also
+         * covers the case the format cannot settle, where two files claim the
+         * same anaglyph pair with the eyes reversed.
+         */
+        val swapEyes: Boolean = false,
+        /**
+         * For [NativeGlasses.PANO_ANAGLYPH], which pair of complementary
+         * colours the frame was encoded for.
+         */
+        val anaglyphPair: Int = NativeGlasses.ANAGLYPH_RED_CYAN,
+    ) {
+        companion object {
+            /**
+             * What the library concluded about a file, as something to play.
+             *
+             * The one place a [com.uxspace.spatial.media.SpatialFormat] becomes
+             * a [Source], so that a field added to one and forgotten in the
+             * other is a compile error rather than a setting that quietly stops
+             * arriving.
+             */
+            fun of(
+                uri: Uri,
+                label: String,
+                format: com.uxspace.spatial.media.SpatialFormat,
+            ): Source = Source(
+                uri = uri,
+                layout = format.packing,
+                label = label,
+                projection = format.projection,
+                swapEyes = format.swapEyes,
+                anaglyphPair = format.anaglyphPair,
+            )
+        }
+    }
 
     /** What the layer is doing, for the interface to report. */
     enum class Status { IDLE, OPENING, PLAYING, PAUSED, FAILED }
@@ -81,6 +125,9 @@ class PanoramaLayer(private val context: Context) {
     private var uTexMatrix = 0
     private var uUvWindow = 0
     private var uTexture = 0
+    private var uRowHeight = 0
+    private var uRowParity = 0
+    private var uChannelMix = 0
     private var vertexBuffer = 0
     private var indexBuffer = 0
     private var indexCount = 0
@@ -151,6 +198,29 @@ class PanoramaLayer(private val context: Context) {
     @Volatile private var meshDirty = false
 
     /**
+     * How much of the sphere the footage covers, as the file's own `equi` box
+     * states it, or null to take it from [projection].
+     *
+     * The general case: 360° and VR180 are two points on this scale, and a file
+     * covering, say, 270° by 140° is neither and is perfectly legal. Before
+     * this it was stretched over whichever preset was nearest.
+     */
+    @Volatile private var equiBounds: FloatArray? = null
+
+    /**
+     * Padding around each cube face, as a proportion of the face. From the
+     * `cbmp` box, whose figure is in pixels, divided by the pixel width of one
+     * face — which is why it cannot be resolved until the frame size is known.
+     */
+    @Volatile private var cubePadding = 0f
+
+    /** Which pair of colours an anaglyph frame was encoded for. */
+    @Volatile private var anaglyphPair = NativeGlasses.ANAGLYPH_RED_CYAN
+
+    /** Whether the eyes are the other way round from what the packing implies. */
+    @Volatile private var swapEyes = false
+
+    /**
      * A parsed mesh projection waiting to be uploaded, as a driver handle. Set
      * when a track turns out to carry one, consumed on the GL thread.
      */
@@ -173,6 +243,17 @@ class PanoramaLayer(private val context: Context) {
 
     /** The decoded frame's own shape, updated when a track is read. */
     @Volatile private var frameAspect = 16f / 9f
+
+    /**
+     * The decoded frame's height in pixels, or 0 until the decoder reports one.
+     *
+     * Needed by exactly one packing — row-interleaved, where a row of the frame
+     * is the unit of the thing and normalised coordinates cannot express it.
+     */
+    @Volatile private var frameHeight = 0
+
+    /** The decoded frame's width in pixels, for sizing a cube map's faces. */
+    @Volatile private var frameWidth = 0
 
     /**
      * Half the interpupillary distance, in metres. Applied to a screen, which
@@ -328,6 +409,9 @@ class PanoramaLayer(private val context: Context) {
         uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix")
         uUvWindow = GLES20.glGetUniformLocation(program, "uUvWindow")
         uTexture = GLES20.glGetUniformLocation(program, "uTexture")
+        uRowHeight = GLES20.glGetUniformLocation(program, "uRowHeight")
+        uRowParity = GLES20.glGetUniformLocation(program, "uRowParity")
+        uChannelMix = GLES20.glGetUniformLocation(program, "uChannelMix")
 
         if (!uploadSphere()) return
 
@@ -388,6 +472,9 @@ class PanoramaLayer(private val context: Context) {
         if (frameAvailable.compareAndSet(true, false)) {
             surfaceTexture?.updateTexImage()
         }
+        // Once a frame, not once an eye: the transform belongs to the frame that
+        // was just latched, and asking twice asks the same question twice.
+        surfaceTexture?.getTransformMatrix(texMatrix)
     }
 
     /**
@@ -416,14 +503,15 @@ class PanoramaLayer(private val context: Context) {
         NativeGlasses.panoViewProjection(
             headW, headX, headY, headZ, fovDegrees, aspect, eyeOffset, mvpBytes,
         )
-        surfaceTexture?.getTransformMatrix(texMatrix)
         // A file that supplies one mesh per eye has already aimed each one at its
         // own half of the frame, so splitting it again would halve it twice.
-        if (meshes != null && meshes.size > 1) {
-            uvWindow[0] = 1f; uvWindow[1] = 0f; uvWindow[2] = 1f; uvWindow[3] = 0f
-        } else {
-            NativeGlasses.panoUvWindow(stereoLayout, eye, uvWindow)
-        }
+        val perEyeMeshes = meshes != null && meshes.size > 1
+        val layout = if (perEyeMeshes) NativeGlasses.PANO_MONO else stereoLayout
+        // Which eye's picture this eye should be shown, which is not the same
+        // question as which eye is being drawn: a `right_left` file packs them
+        // the other way round.
+        val sourceEye = if (swapEyes) 1 - eye.coerceIn(0, 1) else eye.coerceIn(0, 1)
+        eyeWindow(layout, sourceEye)
 
         GLES20.glUseProgram(program)
 
@@ -445,6 +533,18 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp)
         GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, texMatrix, 0)
         GLES20.glUniform4f(uUvWindow, uvWindow[0], uvWindow[1], uvWindow[2], uvWindow[3])
+
+        // The two packings a texture window cannot express. Both uniforms are
+        // zero for every other packing, which is the shader's own idle path.
+        val interleaved = layout == NativeGlasses.PANO_ROW_INTERLEAVED && frameHeight > 1
+        GLES20.glUniform1f(uRowHeight, if (interleaved) frameHeight.toFloat() else 0f)
+        GLES20.glUniform1f(uRowParity, sourceEye.toFloat())
+        if (layout == NativeGlasses.PANO_ANAGLYPH) {
+            channelMix(sourceEye)
+            GLES20.glUniform3f(uChannelMix, mix[0], mix[1], mix[2])
+        } else {
+            GLES20.glUniform3f(uChannelMix, 0f, 0f, 0f)
+        }
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
@@ -478,6 +578,34 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
         GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glDepthMask(true)
+    }
+
+    /**
+     * Loads [uvWindow] with the half of the frame this eye samples.
+     *
+     * Cached, because it is a function of the packing and the eye and neither
+     * changes between frames — and the alternative was two calls across the JNI
+     * boundary every frame to be told the same four numbers.
+     */
+    private fun eyeWindow(layout: Int, eye: Int) {
+        val key = layout * 2 + eye.coerceIn(0, 1)
+        if (key == cachedWindowKey) return
+        NativeGlasses.panoUvWindow(layout, eye, uvWindow)
+        cachedWindowKey = key
+    }
+
+    /** Which `(layout, eye)` [uvWindow] currently holds; -1 when unset. */
+    private var cachedWindowKey = -1
+
+    /** The anaglyph channel weights for one eye, cached the same way. */
+    private val mix = FloatArray(3)
+    private var cachedMixKey = -1
+
+    private fun channelMix(eye: Int) {
+        val key = anaglyphPair * 2 + eye.coerceIn(0, 1)
+        if (key == cachedMixKey) return
+        NativeGlasses.anaglyphMix(anaglyphPair, eye, mix)
+        cachedMixKey = key
     }
 
     /** Points the attribute pointers at a buffer of interleaved `[x, y, z, u, v]`. */
@@ -531,10 +659,30 @@ class PanoramaLayer(private val context: Context) {
         // Going back to the sphere means the file's mesh, if any, no longer
         // applies.
         releaseFileMeshes()
-        if (projection == NativeGlasses.PANO_FLAT) return uploadScreen()
+        return when (projection) {
+            NativeGlasses.PANO_FLAT -> uploadScreen()
+            NativeGlasses.PANO_CUBEMAP -> uploadCube()
+            else -> uploadEquirect()
+        }
+    }
+
+    /**
+     * The bounds the sphere should cover: the file's own if it stated them,
+     * otherwise whatever the projection is shorthand for.
+     */
+    private fun currentBounds(): FloatArray? = equiBounds ?: FloatArray(4).also {
+        if (NativeGlasses.panoBounds(projection, it) != 0) {
+            // Not a patch of a sphere at all. Null means the whole one, which is
+            // the safe reading for a projection that got this far by mistake.
+            it[0] = 0f
+        }
+    }
+
+    private fun uploadEquirect(): Boolean {
+        val bounds = currentBounds()
         val vertexFloats = NativeGlasses.panoVertexCount(RINGS, SECTORS) * VERTEX_FLOATS
-        val indices = NativeGlasses.panoIndexCount(RINGS, SECTORS)
-        if (vertexFloats <= 0 || indices <= 0) {
+        val capacity = NativeGlasses.panoIndexCount(RINGS, SECTORS)
+        if (vertexFloats <= 0 || capacity <= 0) {
             Log.e(TAG, "driver rejected the sphere tessellation")
             return false
         }
@@ -543,20 +691,69 @@ class PanoramaLayer(private val context: Context) {
             .allocateDirect(vertexFloats * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
         val indexBytes = ByteBuffer
-            .allocateDirect(indices * Short.SIZE_BYTES)
+            .allocateDirect(capacity * Short.SIZE_BYTES)
             .order(ByteOrder.nativeOrder())
 
         // Radius is arbitrary — the image is at infinity and depth is off — but it
         // has to sit inside the near and far planes the driver projects with.
-        if (NativeGlasses.panoMesh(RINGS, SECTORS, 1f, projection, vertexBytes) <= 0 ||
-            NativeGlasses.panoIndices(RINGS, SECTORS, indexBytes) <= 0
-        ) {
+        val indices = NativeGlasses.panoIndices(RINGS, SECTORS, bounds, indexBytes)
+        if (NativeGlasses.panoMesh(RINGS, SECTORS, 1f, bounds, vertexBytes) <= 0 || indices <= 0) {
             Log.e(TAG, "driver could not fill the sphere buffers")
             return false
         }
 
-        // A projection change rebuilds the mesh; reuse the buffers rather than
-        // allocating a new pair each time and orphaning the old one.
+        uploadGeometry(vertexBytes, vertexFloats, indexBytes, indices)
+        Log.i(
+            TAG,
+            "sphere uploaded: ${vertexFloats / VERTEX_FLOATS} vertices, $indices indices, " +
+                "bounds ${bounds?.joinToString()}",
+        )
+        return true
+    }
+
+    /**
+     * The six faces of a cube map, which recent 360° material increasingly
+     * ships instead of an equirectangular frame — it spends its pixels evenly
+     * rather than crowding them into the poles nobody looks at.
+     */
+    private fun uploadCube(): Boolean {
+        val vertexFloats = NativeGlasses.cubeVertexCount(CUBE_CELLS) * VERTEX_FLOATS
+        val indices = NativeGlasses.cubeIndexCount(CUBE_CELLS)
+        if (vertexFloats <= 0 || indices <= 0) {
+            Log.e(TAG, "driver rejected the cube tessellation")
+            return false
+        }
+        val vertexBytes = ByteBuffer
+            .allocateDirect(vertexFloats * Float.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder())
+        val indexBytes = ByteBuffer
+            .allocateDirect(indices * Short.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder())
+
+        if (NativeGlasses.cubeMesh(CUBE_CELLS, 1f, cubePadding, vertexBytes) <= 0 ||
+            NativeGlasses.cubeIndices(CUBE_CELLS, indexBytes) != indices
+        ) {
+            Log.e(TAG, "driver could not fill the cube buffers")
+            return false
+        }
+
+        uploadGeometry(vertexBytes, vertexFloats, indexBytes, indices)
+        Log.i(TAG, "cube map uploaded: six faces, padding $cubePadding of a face")
+        return true
+    }
+
+    /**
+     * Puts an indexed mesh into the two buffers the sphere path uses.
+     *
+     * A projection change rebuilds the mesh; the buffers are reused rather than
+     * allocating a new pair each time and orphaning the old one.
+     */
+    private fun uploadGeometry(
+        vertexBytes: ByteBuffer,
+        vertexFloats: Int,
+        indexBytes: ByteBuffer,
+        indices: Int,
+    ) {
         if (vertexBuffer == 0 || indexBuffer == 0) {
             val ids = IntArray(2)
             GLES20.glGenBuffers(2, ids, 0)
@@ -579,10 +776,10 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
 
+        // The count the driver wrote, not the capacity: a cropped sphere keeps
+        // the polar triangles a full one drops, so the two differ.
         indexCount = indices
         screenVertices = 0
-        Log.i(TAG, "sphere uploaded: ${vertexFloats / VERTEX_FLOATS} vertices, $indices indices")
-        return true
     }
 
     /**
@@ -646,6 +843,15 @@ class PanoramaLayer(private val context: Context) {
         }
         source = next
         sourceLayout = next.layout
+        swapEyes = next.swapEyes
+        anaglyphPair = next.anaglyphPair
+        cachedMixKey = -1
+        // A new file has not stated its own coverage yet; until it does, the
+        // projection stands for it.
+        equiBounds = null
+        cubePadding = 0f
+        frameHeight = 0
+        frameWidth = 0
         setProjection(next.projection)
         // A new file gets a clean slate: the previous file's container answer and
         // the viewer's correction to it both described that file, not this one.
@@ -712,6 +918,8 @@ class PanoramaLayer(private val context: Context) {
                     "stereoMode=${format.stereoMode}",
             )
             if (format.width > 0 && format.height > 0) {
+                frameWidth = format.width
+                frameHeight = format.height
                 val measured = format.width.toFloat() / format.height
                 if (measured != frameAspect) {
                     frameAspect = measured
@@ -720,7 +928,7 @@ class PanoramaLayer(private val context: Context) {
                     meshDirty = true
                 }
             }
-            format.projectionData?.let(::adoptMeshProjection)
+            format.projectionData?.let(::adoptProjection)
             containerLayout = when (format.stereoMode) {
                 C.STEREO_MODE_MONO -> NativeGlasses.PANO_MONO
                 C.STEREO_MODE_TOP_BOTTOM -> NativeGlasses.PANO_OVER_UNDER
@@ -736,10 +944,49 @@ class PanoramaLayer(private val context: Context) {
     }
 
     /**
-     * Takes the mesh out of a file that carries one, off the calling thread.
+     * Reads what the file's own `proj` box says, and acts on it.
      *
-     * The payload is deflated and its size comes from the file, so parsing does
-     * not belong on whichever thread happens to deliver the track change.
+     * The box is the strongest statement there is about the geometry: it is
+     * written by whatever stitched the footage, which knew. A name and a frame
+     * shape are guesses at the same question.
+     *
+     * The kind is settled here, cheaply and inline. Only a carried mesh needs
+     * the second, expensive step — the payload is deflated and its size comes
+     * from the file — and that goes to its own thread rather than sitting on
+     * whichever one happens to deliver the track change.
+     */
+    private fun adoptProjection(projectionData: ByteArray) {
+        val detail = FloatArray(4)
+        when (NativeGlasses.projKind(projectionData, detail)) {
+            NativeGlasses.PROJ_EQUIRECT -> {
+                equiBounds = detail
+                // Bounds outrank the 360-or-180 guess, so a file covering
+                // neither is finally drawn as what it is.
+                projection = NativeGlasses.PANO_EQUIRECT_360
+                meshDirty = true
+                Log.i(TAG, "file states equirectangular bounds ${detail.joinToString()}")
+            }
+            NativeGlasses.PROJ_CUBEMAP -> {
+                // The box counts padding in pixels; the mesh works in fractions
+                // of a face, and layout 0 is three faces across.
+                val facePixels = frameWidth / 3f
+                cubePadding = if (facePixels > 0f) {
+                    (detail[1] / facePixels).coerceIn(0f, 0.45f)
+                } else {
+                    0f
+                }
+                equiBounds = null
+                projection = NativeGlasses.PANO_CUBEMAP
+                meshDirty = true
+                Log.i(TAG, "file is a cube map, ${detail[1].toInt()} px padding per face")
+            }
+            NativeGlasses.PROJ_MESH -> adoptMeshProjection(projectionData)
+            else -> Log.w(TAG, "projection box says nothing this can read")
+        }
+    }
+
+    /**
+     * Takes the mesh out of a file that carries one, off the calling thread.
      */
     private fun adoptMeshProjection(projectionData: ByteArray) {
         Thread({
@@ -904,6 +1151,14 @@ class PanoramaLayer(private val context: Context) {
         const val RINGS = 64
         const val SECTORS = 128
 
+        /**
+         * Cells per cube face. A cube face is flat and its texture maps onto it
+         * linearly, so one cell is already geometrically exact — the
+         * subdivision exists only so that the six faces are more than 24
+         * vertices, which some drivers handle badly as a vertex buffer.
+         */
+        const val CUBE_CELLS = 4
+
         /** Three floats of position, two of texture coordinate. */
         const val VERTEX_FLOATS = 5
         const val VERTEX_STRIDE = VERTEX_FLOATS * Float.SIZE_BYTES
@@ -921,22 +1176,67 @@ class PanoramaLayer(private val context: Context) {
             attribute vec4 aPosition;
             attribute vec2 aTexCoord;
             varying highp vec2 vTexCoord;
+            varying highp vec2 vFrameCoord;
             void main() {
                 vec2 uv = vec2(
                     aTexCoord.x * uUvWindow.x + uUvWindow.y,
                     aTexCoord.y * uUvWindow.z + uUvWindow.w);
+                // Both: the finished texture coordinate for the ordinary path,
+                // and the frame-space one the row picker has to do its
+                // arithmetic in before the transform is applied.
+                vFrameCoord = uv;
                 vTexCoord = (uTexMatrix * vec4(uv, 0.0, 1.0)).xy;
                 gl_Position = uMvp * aPosition;
             }
         """
 
+        /**
+         * Both branches are on uniforms, so every fragment in a draw takes the
+         * same one and the hardware never diverges. That is what makes it
+         * affordable to serve four packings from one program rather than
+         * compiling four and switching between them mid-frame.
+         *
+         * The row arithmetic needs `highp`: `mediump` is only guaranteed ten
+         * bits of mantissa, and picking row 1079 of 2160 needs to distinguish
+         * integers a thousand apart.
+         */
         const val FRAGMENT_SHADER = """
             #extension GL_OES_EGL_image_external : require
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
             precision mediump float;
+            #endif
             uniform samplerExternalOES uTexture;
+            uniform mat4 uTexMatrix;
+            uniform float uRowHeight;
+            uniform float uRowParity;
+            uniform vec3 uChannelMix;
             varying highp vec2 vTexCoord;
+            varying highp vec2 vFrameCoord;
             void main() {
-                gl_FragColor = texture2D(uTexture, vTexCoord);
+                vec2 uv = vTexCoord;
+                if (uRowHeight > 0.5) {
+                    // Every second row of the frame is this eye's. Stretch this
+                    // eye's half back over the whole picture: the output row
+                    // lands on a source row, and the half-texel keeps the
+                    // sample at that texel's middle so filtering returns it
+                    // rather than a blend of both eyes.
+                    float eyeRow = floor((1.0 - vFrameCoord.y) * uRowHeight * 0.5);
+                    float row = eyeRow * 2.0 + uRowParity;
+                    vec2 frame = vec2(vFrameCoord.x, 1.0 - (row + 0.5) / uRowHeight);
+                    uv = (uTexMatrix * vec4(frame, 0.0, 1.0)).xy;
+                }
+                vec4 colour = texture2D(uTexture, uv);
+                if (uChannelMix.r + uChannelMix.g + uChannelMix.b > 0.0) {
+                    // An anaglyph frame keeps one eye in the channels its filter
+                    // passes, so the colour is already gone. What is left is a
+                    // brightness, and showing it as grey is the honest reading.
+                    float grey = dot(colour.rgb, uChannelMix);
+                    gl_FragColor = vec4(grey, grey, grey, colour.a);
+                } else {
+                    gl_FragColor = colour;
+                }
             }
         """
     }

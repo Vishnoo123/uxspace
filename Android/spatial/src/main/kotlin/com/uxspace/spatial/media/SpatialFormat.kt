@@ -15,11 +15,30 @@ import com.uxspace.glasses.NativeGlasses
  * both be held at once.
  */
 data class SpatialFormat(
-    /** [NativeGlasses.PANO_EQUIRECT_360] or `PANO_EQUIRECT_180`. */
+    /**
+     * [NativeGlasses.PANO_EQUIRECT_360], `PANO_EQUIRECT_180`, `PANO_FLAT` or
+     * `PANO_CUBEMAP`.
+     */
     val projection: Int = NativeGlasses.PANO_EQUIRECT_360,
-    /** [NativeGlasses.PANO_MONO], `PANO_OVER_UNDER` or `PANO_SIDE_BY_SIDE`. */
+    /**
+     * [NativeGlasses.PANO_MONO], `PANO_OVER_UNDER`, `PANO_SIDE_BY_SIDE`,
+     * `PANO_ANAGLYPH` or `PANO_ROW_INTERLEAVED`.
+     */
     val packing: Int = NativeGlasses.PANO_MONO,
     val verdict: Verdict = Verdict.GUESSED,
+    /**
+     * Whether the eyes are the other way round from what the packing usually
+     * means — the `right_left`, `bottom_top` and `_rl` variants.
+     *
+     * A swap rather than a packing of its own, because that is what it is: the
+     * frame is split identically and only the labels differ.
+     */
+    val swapEyes: Boolean = false,
+    /**
+     * For [NativeGlasses.PANO_ANAGLYPH], which pair of complementary colours
+     * the frame was encoded for.
+     */
+    val anaglyphPair: Int = NativeGlasses.ANAGLYPH_RED_CYAN,
 ) {
 
     /**
@@ -48,4 +67,26 @@ data class SpatialFormat(
      */
     fun mergedWith(other: SpatialFormat): SpatialFormat =
         if (other.verdict >= verdict) other else this
+
+    companion object {
+        /**
+         * Unpacks the word the driver writes for one entry of a listing.
+         *
+         * The field layout is the driver's; it is stated here because a reader
+         * of this file would otherwise have to go and find it, and it is fixed
+         * by a test on both sides.
+         */
+        fun fromPacked(word: Int): SpatialFormat = SpatialFormat(
+            packing = word and 0x7,
+            projection = (word shr 3) and 0x7,
+            swapEyes = (word shr 6) and 1 == 1,
+            anaglyphPair = (word shr 7) and 0x3,
+            verdict = when ((word shr 9) and 0x3) {
+                1 -> Verdict.CATALOGUED
+                2 -> Verdict.DECLARED
+                3 -> Verdict.CHOSEN
+                else -> Verdict.GUESSED
+            },
+        )
+    }
 }

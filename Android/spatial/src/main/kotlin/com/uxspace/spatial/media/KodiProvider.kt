@@ -85,12 +85,38 @@ class KodiProvider(
             .put("properties", JSONArray(PROPERTIES))
         val result = call("Files.GetDirectory", params)
         val files = result.optJSONArray("files") ?: return emptyList()
-        return (0 until files.length()).mapNotNull { i ->
-            files.optJSONObject(i)?.let(::toNode)
-        }
+        val entries = (0 until files.length()).mapNotNull(files::optJSONObject)
+
+        // Every file's geometry is worked out in one go rather than one at a
+        // time: the questions are identical, the answers are independent, and a
+        // folder of a few hundred files then costs one crossing instead of a
+        // few hundred. Folders are asked about too, and thrown away — keeping
+        // the lists the same length is worth more than the few entries saved.
+        val formats = FormatInference.guessAll(entries.map(::queryFor))
+        return entries.mapIndexedNotNull { i, entry -> toNode(entry, formats[i]) }
     }
 
-    private fun toNode(entry: JSONObject): MediaNode? {
+    /** What is known about one entry before anything has been concluded. */
+    private fun queryFor(entry: JSONObject): FormatInference.Query {
+        val label = entry.optString("label").takeIf { it.isNotEmpty() }
+            ?: entry.optString("file")
+        val video = entry.optJSONObject("streamdetails")
+            ?.optJSONArray("video")
+            ?.optJSONObject(0)
+            ?: return FormatInference.Query(label)
+        // JSON-RPC spells it lowercase even though Kodi's own Python API spells
+        // it stereoMode; accept both rather than depend on which is current.
+        val stereo = video.optString("stereomode").takeIf { it.isNotEmpty() }
+            ?: video.optString("stereoMode").takeIf { it.isNotEmpty() }
+        return FormatInference.Query(
+            name = label,
+            stereoMode = stereo,
+            width = video.optInt("width", 0),
+            height = video.optInt("height", 0),
+        )
+    }
+
+    private fun toNode(entry: JSONObject, format: SpatialFormat): MediaNode? {
         val file = entry.optString("file").takeIf { it.isNotEmpty() } ?: return null
         val label = entry.optString("label").takeIf { it.isNotEmpty() } ?: file
         val thumbnail = entry.optString("thumbnail")
@@ -115,48 +141,7 @@ class KodiProvider(
             thumbnail = thumbnail,
             durationMs = duration,
             resumeMs = resume,
-            format = formatOf(entry, label),
-        )
-    }
-
-    /**
-     * What Kodi's scan says about the geometry, falling back to inference where
-     * it says nothing.
-     *
-     * The stereo mode is a reading of the file and outranks inference, so it is
-     * marked [SpatialFormat.Verdict.CATALOGUED]. The projection is not in the
-     * stream details at all — no catalogue records whether a video is a sphere —
-     * so it stays inferred, but from Kodi's frame dimensions rather than from a
-     * filename alone.
-     *
-     * An unscanned file still gets an answer, from its name. Returning nothing
-     * would leave every caller to infer for itself, and the point of doing it in
-     * one place was that three of them disagreeing is worse than any one being
-     * wrong.
-     */
-    private fun formatOf(entry: JSONObject, label: String): SpatialFormat {
-        val video = entry.optJSONObject("streamdetails")
-            ?.optJSONArray("video")
-            ?.optJSONObject(0)
-            ?: return FormatInference.guess(label, 0, 0)
-
-        val width = video.optInt("width", 0)
-        val height = video.optInt("height", 0)
-        // JSON-RPC spells it lowercase even though Kodi's own Python API spells
-        // it stereoMode; accept both rather than depend on which is current.
-        val stereo = video.optString("stereomode").takeIf { it.isNotEmpty() }
-            ?: video.optString("stereoMode").takeIf { it.isNotEmpty() }
-
-        val declared = FormatInference.packingForStereoMode(stereo)
-        val packing = declared ?: FormatInference.packingFor(label, width, height)
-        return SpatialFormat(
-            projection = FormatInference.projectionFor(label, packing, width, height),
-            packing = packing,
-            verdict = if (declared != null) {
-                SpatialFormat.Verdict.CATALOGUED
-            } else {
-                SpatialFormat.Verdict.GUESSED
-            },
+            format = format,
         )
     }
 

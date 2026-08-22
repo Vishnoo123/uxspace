@@ -190,13 +190,22 @@ object PanoramaCatalogue {
     fun projectionLabel(projection: Int): String = when (projection) {
         NativeGlasses.PANO_EQUIRECT_180 -> "180°"
         NativeGlasses.PANO_FLAT -> "screen"
+        NativeGlasses.PANO_CUBEMAP -> "360° cube map"
         else -> "360°"
     }
 
-    /** Human-readable name for a layout constant. */
+    /**
+     * Human-readable name for a layout constant.
+     *
+     * Every value gets its own name rather than falling through to "2D". The
+     * label is what someone reads when a file looks wrong, and being told an
+     * anaglyph film is "2D" sends them looking in the wrong place.
+     */
     fun layoutLabel(layout: Int): String = when (layout) {
         NativeGlasses.PANO_OVER_UNDER -> "3D over-under"
         NativeGlasses.PANO_SIDE_BY_SIDE -> "3D side-by-side"
+        NativeGlasses.PANO_ANAGLYPH -> "3D anaglyph"
+        NativeGlasses.PANO_ROW_INTERLEAVED -> "3D row-interleaved"
         else -> "2D"
     }
 }

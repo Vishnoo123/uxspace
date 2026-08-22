@@ -85,6 +85,21 @@ const val EXTRA_PANORAMA_PROJECTION = "com.uxspace.extra.PANORAMA_PROJECTION"
 const val EXTRA_STEREO = "com.uxspace.extra.STEREO"
 
 /**
+ * Debug-only intent extra putting the two eyes the other way round.
+ *
+ * The `right_left`, `bottom_top` and `_rl` variants differ from their forward
+ * counterparts in nothing but this, and a test file made by hand carries no
+ * metadata to say which it is.
+ */
+const val EXTRA_SWAP_EYES = "com.uxspace.extra.SWAP_EYES"
+
+/**
+ * Debug-only intent extra naming which pair of complementary colours an
+ * anaglyph frame was encoded for: 0 red/cyan, 1 green/magenta, 2 yellow/blue.
+ */
+const val EXTRA_ANAGLYPH_PAIR = "com.uxspace.extra.ANAGLYPH_PAIR"
+
+/**
  * Debug-only intent extra sending a raw display-mode number to the glasses.
  *
  * `0x31` and `0x32` are the two the vendor SDK was seen to build; the numbering
@@ -333,6 +348,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Finds out, on a thread of its own, whether this machine is one where
+        // splitting a library listing across cores pays. It is not, on the
+        // hardware this was written for — but that is a measurement rather than
+        // an assumption, so a faster phone gets to disagree with it. Returns
+        // immediately; nothing waits for the answer.
+        com.uxspace.glasses.NativeGlasses.libraryCalibrate()
         // DO NOT add FLAG_NOT_FOCUSABLE here, and do NOT make this window hold input
         // focus by any other means (e.g. Pointer Capture). This activity sits on
         // display 0; the workspace + launched apps live on secondary/glasses displays.
@@ -591,7 +612,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun applyDebugOverrides(intent: Intent) {
         if (!BuildConfig.DEBUG) return
-        intent.getIntExtra(EXTRA_PANORAMA_PROJECTION, -1).takeIf { it in 0..2 }?.let {
+        intent.getIntExtra(EXTRA_PANORAMA_PROJECTION, -1).takeIf { it in 0..3 }?.let {
             Log.i("UxSpace/Main", "debug: projection $it")
             WorkspaceController.setPanoramaProjection(it)
         }
@@ -629,7 +650,12 @@ class MainActivity : ComponentActivity() {
         // guessing from the file name — nothing in Android's media APIs exposes
         // the `st3d` box the packing is actually recorded in.
         val declared = intent.getIntExtra(EXTRA_PANORAMA_LAYOUT, -1)
-        val source = if (declared in 0..2) guessed.copy(layout = declared) else guessed
+        val source = guessed.copy(
+            layout = if (declared in 0..4) declared else guessed.layout,
+            swapEyes = intent.getBooleanExtra(EXTRA_SWAP_EYES, guessed.swapEyes),
+            anaglyphPair = intent.getIntExtra(EXTRA_ANAGLYPH_PAIR, -1)
+                .takeIf { it in 0..2 } ?: guessed.anaglyphPair,
+        )
         Log.i(
             "UxSpace/Main",
             "playing ${source.label} as ${
@@ -918,9 +944,11 @@ class MainActivity : ComponentActivity() {
             // safety net that force-stops launched apps if the activity is taken away
             // without the presentation's own dismiss cleanup running first.
             setWorkspaceServiceRunning(presentation != null)
-            // Nobody is looking at the phone while the workspace is on the
-            // glasses, and its screen going to sleep would take the glasses'
-            // display with it.
+            // The phone's screen must not sleep while the glasses are in use —
+            // sleeping takes their display with it — but it stays lit and usable,
+            // because it is the trackpad and the control panel. Blanking on top
+            // of that is opt-in.
+            keepPhoneScreenAwake(presentation != null)
             if (WorkspaceSettings.blankPhoneScreen()) {
                 screenBlanker.setBlanked(presentation != null)
             }
@@ -929,8 +957,26 @@ class MainActivity : ComponentActivity() {
             presentation = null
             setWorkspaceServiceRunning(false)
             screenBlanker.setBlanked(false)
+            keepPhoneScreenAwake(false)
         }
         renderStatus()
+    }
+
+    /**
+     * Holds the phone's screen awake while the workspace is on the glasses.
+     *
+     * This is the part that matters. The screen going to sleep under a power
+     * saving setting takes the external display with it, the workspace
+     * disappears, and getting it back means waking the phone — which is exactly
+     * what happened during testing. The flag costs nothing; the phone stays lit
+     * and usable.
+     */
+    private fun keepPhoneScreenAwake(awake: Boolean) {
+        if (awake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private var workspaceServiceRunning = false

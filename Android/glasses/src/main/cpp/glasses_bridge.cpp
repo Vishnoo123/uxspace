@@ -56,6 +56,16 @@ int xr_angular_rate(XrTracker *t, float *out);
 
 // Mesh projections, from the file's own sv3d/proj box.
 typedef struct XrMesh XrMesh;
+int xr_proj_kind(const unsigned char *data, size_t len, float *out);
+
+// Reading a media library's listings, from the crate's `library` module.
+int xr_library_infer(const unsigned char *blob, size_t blob_len, const unsigned int *meta,
+                     size_t meta_len, unsigned int *out, size_t out_len);
+unsigned int xr_library_infer_one(const unsigned char *name, size_t name_len,
+                                  const unsigned char *mode, size_t mode_len,
+                                  unsigned int width, unsigned int height);
+void xr_library_calibrate();
+int xr_library_plan(unsigned int *out);
 XrMesh *xr_mesh_parse(const unsigned char *data, size_t len);
 int xr_mesh_count(const XrMesh *p);
 int xr_mesh_submesh_count(const XrMesh *p, int mesh);
@@ -66,10 +76,17 @@ void xr_mesh_free(XrMesh *p);
 // Panorama geometry and camera maths, from the crate's `render` feature.
 unsigned int xr_pano_vertex_count(unsigned int rings, unsigned int sectors);
 unsigned int xr_pano_index_count(unsigned int rings, unsigned int sectors);
-int xr_pano_mesh(unsigned int rings, unsigned int sectors, float radius,
-                 unsigned int projection, float *out, size_t cap_floats);
-int xr_pano_indices(unsigned int rings, unsigned int sectors, unsigned short *out, size_t cap);
+int xr_pano_bounds(unsigned int projection, float *out);
+int xr_pano_mesh(unsigned int rings, unsigned int sectors, float radius, const float *bounds,
+                 float *out, size_t cap_floats);
+int xr_pano_indices(unsigned int rings, unsigned int sectors, const float *bounds,
+                    unsigned short *out, size_t cap);
+unsigned int xr_cube_vertex_count(unsigned int cells);
+unsigned int xr_cube_index_count(unsigned int cells);
+int xr_cube_mesh(unsigned int cells, float radius, float padding, float *out, size_t cap_floats);
+int xr_cube_indices(unsigned int cells, unsigned short *out, size_t cap);
 int xr_pano_uv(unsigned int layout, int eye, float *out);
+int xr_anaglyph_mix(unsigned int pair, int eye, float *out);
 int xr_pano_mvp(float w, float x, float y, float z, float fov_y_deg, float aspect,
                 float eye_offset, float *out);
 unsigned int xr_screen_vertex_count(unsigned int segments);
@@ -426,11 +443,51 @@ Java_com_uxspace_glasses_NativeGlasses_setPointerDistance(JNIEnv *, jobject, jfl
 // sixteen stores. Passing a jfloatArray instead would add a copy in each
 // direction, per frame, for the matrix.
 
+/// Reads an optional [top, bottom, left, right] bounds array. A null array
+/// means the whole sphere, which the driver also accepts as a null pointer.
+class BoundsArg {
+public:
+    BoundsArg(JNIEnv *env, jfloatArray bounds) : env_(env), array_(bounds) {
+        if (array_ != nullptr && env_->GetArrayLength(array_) >= 4) {
+            values_ = env_->GetFloatArrayElements(array_, nullptr);
+        }
+    }
+    ~BoundsArg() {
+        if (values_ != nullptr) {
+            env_->ReleaseFloatArrayElements(array_, values_, JNI_ABORT);
+        }
+    }
+    BoundsArg(const BoundsArg &) = delete;
+    BoundsArg &operator=(const BoundsArg &) = delete;
+
+    const float *get() const { return values_; }
+
+private:
+    JNIEnv *env_;
+    jfloatArray array_;
+    jfloat *values_ = nullptr;
+};
+
+/// Writes the bounds a projection stands for into a four-element array.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoBounds(
+        JNIEnv *env, jobject, jint projection, jfloatArray out) {
+    if (out == nullptr || env->GetArrayLength(out) < 4) {
+        return -1;
+    }
+    float b[4];
+    if (xr_pano_bounds(static_cast<unsigned int>(projection), b) != 0) {
+        return -1;
+    }
+    env->SetFloatArrayRegion(out, 0, 4, b);
+    return 0;
+}
+
 /// Writes an inside-out sphere as interleaved [x, y, z, u, v] into a direct
 /// FloatBuffer. Returns the vertex count, or -1 if the buffer is too small.
 JNIEXPORT jint JNICALL
 Java_com_uxspace_glasses_NativeGlasses_panoMesh(
-        JNIEnv *env, jobject, jint rings, jint sectors, jfloat radius, jint projection,
+        JNIEnv *env, jobject, jint rings, jint sectors, jfloat radius, jfloatArray bounds,
         jobject out) {
     if (out == nullptr) {
         return -1;
@@ -441,16 +498,16 @@ Java_com_uxspace_glasses_NativeGlasses_panoMesh(
         BRIDGE_LOG(ANDROID_LOG_ERROR, "panoMesh: buffer is not direct");
         return -1;
     }
+    BoundsArg b(env, bounds);
     return xr_pano_mesh(static_cast<unsigned int>(rings), static_cast<unsigned int>(sectors),
-                        radius, static_cast<unsigned int>(projection), ptr,
-                        static_cast<size_t>(cap) / sizeof(float));
+                        radius, b.get(), ptr, static_cast<size_t>(cap) / sizeof(float));
 }
 
 /// Writes the matching triangle indices into a direct ShortBuffer. Returns the
 /// index count, or -1.
 JNIEXPORT jint JNICALL
 Java_com_uxspace_glasses_NativeGlasses_panoIndices(
-        JNIEnv *env, jobject, jint rings, jint sectors, jobject out) {
+        JNIEnv *env, jobject, jint rings, jint sectors, jfloatArray bounds, jobject out) {
     if (out == nullptr) {
         return -1;
     }
@@ -460,8 +517,67 @@ Java_com_uxspace_glasses_NativeGlasses_panoIndices(
         BRIDGE_LOG(ANDROID_LOG_ERROR, "panoIndices: buffer is not direct");
         return -1;
     }
+    BoundsArg b(env, bounds);
     return xr_pano_indices(static_cast<unsigned int>(rings), static_cast<unsigned int>(sectors),
-                           ptr, static_cast<size_t>(cap) / sizeof(unsigned short));
+                           b.get(), ptr, static_cast<size_t>(cap) / sizeof(unsigned short));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_cubeVertexCount(JNIEnv *, jobject, jint cells) {
+    return static_cast<jint>(xr_cube_vertex_count(static_cast<unsigned int>(cells)));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_cubeIndexCount(JNIEnv *, jobject, jint cells) {
+    return static_cast<jint>(xr_cube_index_count(static_cast<unsigned int>(cells)));
+}
+
+/// Writes the six faces of a cube map into a direct FloatBuffer.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_cubeMesh(
+        JNIEnv *env, jobject, jint cells, jfloat radius, jfloat padding, jobject out) {
+    if (out == nullptr) {
+        return -1;
+    }
+    auto *ptr = static_cast<float *>(env->GetDirectBufferAddress(out));
+    const jlong cap = env->GetDirectBufferCapacity(out);
+    if (ptr == nullptr || cap <= 0) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "cubeMesh: buffer is not direct");
+        return -1;
+    }
+    return xr_cube_mesh(static_cast<unsigned int>(cells), radius, padding, ptr,
+                        static_cast<size_t>(cap) / sizeof(float));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_cubeIndices(
+        JNIEnv *env, jobject, jint cells, jobject out) {
+    if (out == nullptr) {
+        return -1;
+    }
+    auto *ptr = static_cast<unsigned short *>(env->GetDirectBufferAddress(out));
+    const jlong cap = env->GetDirectBufferCapacity(out);
+    if (ptr == nullptr || cap <= 0) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "cubeIndices: buffer is not direct");
+        return -1;
+    }
+    return xr_cube_indices(static_cast<unsigned int>(cells), ptr,
+                           static_cast<size_t>(cap) / sizeof(unsigned short));
+}
+
+/// Writes the three channel weights one eye survives in an anaglyph frame.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_anaglyphMix(
+        JNIEnv *env, jobject, jint pair, jint eye, jfloatArray out) {
+    if (out == nullptr || env->GetArrayLength(out) < 3) {
+        return -1;
+    }
+    float mix[3];
+    if (xr_anaglyph_mix(static_cast<unsigned int>(pair), eye, mix) != 0) {
+        return -1;
+    }
+    env->SetFloatArrayRegion(out, 0, 3, mix);
+    return 0;
 }
 
 JNIEXPORT jint JNICALL
@@ -562,6 +678,107 @@ Java_com_uxspace_glasses_NativeGlasses_getAngularRate(JNIEnv *env, jobject, jflo
 //
 // The handle is passed to Kotlin as a jlong. It lives from meshParse to
 // meshFree, which bracket a single upload on the GL thread.
+
+// ---- Library listings -------------------------------------------------------
+//
+// A browse answers with hundreds of entries and each needs a geometry and a
+// packing. Crossing once with all of them, in buffers neither side copies,
+// replaces a call and a string allocation per entry.
+
+/// Reads a whole listing. `blob` holds the names and stereo modes end to end,
+/// `meta` describes each entry in six words, `out` receives one packed format
+/// each. Returns the number written, or -1.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_libraryInfer(
+        JNIEnv *env, jobject, jobject blob, jobject meta, jobject out) {
+    if (meta == nullptr || out == nullptr) {
+        return -1;
+    }
+    // An empty listing has an empty blob, and a zero-capacity direct buffer is
+    // allowed to report a null address.
+    auto *blobPtr = blob == nullptr
+            ? nullptr
+            : static_cast<const unsigned char *>(env->GetDirectBufferAddress(blob));
+    const jlong blobCap = blob == nullptr ? 0 : env->GetDirectBufferCapacity(blob);
+    auto *metaPtr = static_cast<const unsigned int *>(env->GetDirectBufferAddress(meta));
+    const jlong metaCap = env->GetDirectBufferCapacity(meta);
+    auto *outPtr = static_cast<unsigned int *>(env->GetDirectBufferAddress(out));
+    const jlong outCap = env->GetDirectBufferCapacity(out);
+    if (metaPtr == nullptr || outPtr == nullptr || metaCap <= 0 || outCap <= 0 || blobCap < 0) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "libraryInfer: buffers are not direct");
+        return -1;
+    }
+    return xr_library_infer(blobPtr, static_cast<size_t>(blobCap), metaPtr,
+                            static_cast<size_t>(metaCap) / sizeof(unsigned int), outPtr,
+                            static_cast<size_t>(outCap) / sizeof(unsigned int));
+}
+
+/// Starts measuring how this machine should split a listing. Returns at once.
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_libraryCalibrate(JNIEnv *, jobject) {
+    xr_library_calibrate();
+}
+
+/// Writes [threshold, threads] — what the measurement decided, or
+/// [0xFFFFFFFF, 1] until it has. For logging.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_libraryPlan(JNIEnv *env, jobject, jintArray out) {
+    if (out == nullptr || env->GetArrayLength(out) < 2) {
+        return -1;
+    }
+    unsigned int plan[2];
+    if (xr_library_plan(plan) != 0) {
+        return -1;
+    }
+    jint values[2] = {static_cast<jint>(plan[0]), static_cast<jint>(plan[1])};
+    env->SetIntArrayRegion(out, 0, 2, values);
+    return 0;
+}
+
+/// Reads one entry, for the caller that has exactly one.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_libraryInferOne(
+        JNIEnv *env, jobject, jbyteArray name, jbyteArray mode, jint width, jint height) {
+    jbyte *namePtr = name == nullptr ? nullptr : env->GetByteArrayElements(name, nullptr);
+    jbyte *modePtr = mode == nullptr ? nullptr : env->GetByteArrayElements(mode, nullptr);
+    const jsize nameLen = name == nullptr ? 0 : env->GetArrayLength(name);
+    const jsize modeLen = mode == nullptr ? 0 : env->GetArrayLength(mode);
+
+    const unsigned int packed = xr_library_infer_one(
+            reinterpret_cast<const unsigned char *>(namePtr), static_cast<size_t>(nameLen),
+            reinterpret_cast<const unsigned char *>(modePtr), static_cast<size_t>(modeLen),
+            static_cast<unsigned int>(width), static_cast<unsigned int>(height));
+
+    if (namePtr != nullptr) env->ReleaseByteArrayElements(name, namePtr, JNI_ABORT);
+    if (modePtr != nullptr) env->ReleaseByteArrayElements(mode, modePtr, JNI_ABORT);
+    return static_cast<jint>(packed);
+}
+
+/// What a `proj` box says: 0 equirectangular, 1 cube map, 2 a carried mesh,
+/// -1 for absent or malformed. Four floats of detail come back in `out`.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_projKind(
+        JNIEnv *env, jobject, jbyteArray data, jfloatArray out) {
+    if (data == nullptr || out == nullptr || env->GetArrayLength(out) < 4) {
+        return -1;
+    }
+    const jsize len = env->GetArrayLength(data);
+    if (len <= 0) {
+        return -1;
+    }
+    jbyte *bytes = env->GetByteArrayElements(data, nullptr);
+    if (bytes == nullptr) {
+        return -1;
+    }
+    float detail[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const int kind = xr_proj_kind(reinterpret_cast<const unsigned char *>(bytes),
+                                  static_cast<size_t>(len), detail);
+    env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+    if (kind >= 0) {
+        env->SetFloatArrayRegion(out, 0, 4, detail);
+    }
+    return kind;
+}
 
 /// Parses a `proj` box. Returns a handle, or 0 if there is no mesh in it.
 JNIEXPORT jlong JNICALL
@@ -664,6 +881,27 @@ JNIEXPORT jint JNICALL
 Java_com_uxspace_glasses_NativeGlasses_getDisplayMode(JNIEnv *, jobject) {
     XrTracker *t = g.tracker.load(std::memory_order_acquire);
     return t == nullptr ? -1 : xr_display_mode(t);
+}
+
+/// The pose, written into a caller-owned array of at least seven floats.
+///
+/// Returns the number written, or 0 when nothing is tracking. The allocating
+/// form is left for callers that read a pose occasionally; anything running at
+/// the pose rate should use this. A hundred and twenty arrays a second land in
+/// the same heap the GL thread collects from, and the collection is felt as a
+/// dropped frame rather than seen as a cost.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getPoseInto(JNIEnv *env, jobject, jfloatArray out) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t == nullptr || out == nullptr || env->GetArrayLength(out) < 7) {
+        return 0;
+    }
+    float pose[7];
+    if (xr_pose7(t, pose) != 0) {
+        return 0;
+    }
+    env->SetFloatArrayRegion(out, 0, 7, pose);
+    return 7;
 }
 
 } // extern "C"

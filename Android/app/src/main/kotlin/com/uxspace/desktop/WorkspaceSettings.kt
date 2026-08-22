@@ -204,12 +204,18 @@ object WorkspaceSettings {
      * Whether to hold the phone's screen awake and black while the workspace is
      * on the glasses.
      *
-     * On by default. Letting the phone sleep takes the glasses' display with it,
-     * so the screen has to stay awake either way; the only question is whether
-     * it is also lighting a picture nobody is looking at.
+     * Off by default. What actually has to happen is that the phone's screen
+     * never sleeps, because sleeping takes the glasses' display with it — and
+     * that is a window flag, not a blank screen. The phone itself stays useful
+     * while the glasses are on: it is the trackpad, the keyboard and the control
+     * panel.
+     *
+     * Blanking is for when none of that is wanted and the phone is going in a
+     * pocket. It saves real power on an OLED, and it costs every control on the
+     * front of it, so it is asked for rather than assumed.
      */
     fun blankPhoneScreen(): Boolean =
-        if (::prefs.isInitialized) prefs.getBoolean(KEY_BLANK_PHONE_SCREEN, true) else true
+        if (::prefs.isInitialized) prefs.getBoolean(KEY_BLANK_PHONE_SCREEN, false) else false
     fun setBlankPhoneScreen(v: Boolean) = putBoolean(KEY_BLANK_PHONE_SCREEN, v)
 
     // Capture

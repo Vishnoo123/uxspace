@@ -811,15 +811,15 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(sectionLabel("Phone"))
         addView(
             subLabel(
-                "The phone's screen going to sleep takes the glasses' display with it, so " +
-                    "it has to stay awake. Blanking it keeps the panel on and black, which " +
-                    "on this phone's OLED costs almost nothing. Tap the phone to bring it " +
-                    "back.",
+                "The phone's screen never sleeps while the glasses are connected — sleeping " +
+                    "would take their display with it. It stays usable as the trackpad and " +
+                    "control panel. Blanking it as well saves power on the OLED and costs " +
+                    "every control on the front; tap the phone to bring it back.",
             ),
         )
         addView(
             backedToggleRow(
-                label = "Blank the phone screen while wearing the glasses",
+                label = "Also blank the phone screen (loses the trackpad)",
                 current = WorkspaceSettings.blankPhoneScreen(),
             ) { WorkspaceSettings.setBlankPhoneScreen(it) },
         )

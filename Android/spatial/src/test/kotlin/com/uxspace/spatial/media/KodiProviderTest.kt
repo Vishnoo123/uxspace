@@ -197,17 +197,66 @@ class KodiProviderTest {
     }
 
     @Test
-    fun `a stereo mode nothing can render falls back to inference`() {
-        // Anaglyph and interleaved are real modes and are not two halves of a
-        // frame. Better flat than wrong.
+    fun `an anaglyph mode is carried through with the pair it names`() {
+        // Anaglyph is not two halves of a frame, so it used to fall through to
+        // inference and play flat. It is a real mode with a real reading, and
+        // which pair of colours it used decides which channels each eye gets.
         answers["Files.GetDirectory"] = result(
             """{"files":[{"file":"smb://nas/a.mkv","label":"Holiday","filetype":"file",
                  "streamdetails":{"video":[{"width":1920,"height":1080,
-                                            "stereomode":"anaglyph_cyan_red"}]}}]}""",
+                                            "stereomode":"anaglyph_green_magenta"}]}}]}""",
         )
         val item = provider.browse("smb://nas/").single() as MediaNode.Item
-        assertEquals(NativeGlasses.PANO_MONO, item.format.packing)
-        assertEquals(SpatialFormat.Verdict.GUESSED, item.format.verdict)
+        assertEquals(NativeGlasses.PANO_ANAGLYPH, item.format.packing)
+        assertEquals(NativeGlasses.ANAGLYPH_GREEN_MAGENTA, item.format.anaglyphPair)
+        assertEquals(SpatialFormat.Verdict.CATALOGUED, item.format.verdict)
+    }
+
+    @Test
+    fun `a reversed mode is the forward one with the eyes swapped`() {
+        // `right_left` splits the frame exactly as `left_right` does; only the
+        // labels differ. Treating it as a packing of its own would double every
+        // case for no reason, and treating it as unknown would play a 3D film
+        // with the eyes crossed.
+        answers["Files.GetDirectory"] = result(
+            """{"files":[{"file":"smb://nas/a.mkv","label":"Gravity","filetype":"file",
+                 "streamdetails":{"video":[{"width":3840,"height":1080,
+                                            "stereomode":"right_left"}]}}]}""",
+        )
+        val item = provider.browse("smb://nas/").single() as MediaNode.Item
+        assertEquals(NativeGlasses.PANO_SIDE_BY_SIDE, item.format.packing)
+        assertTrue("the eyes should be swapped", item.format.swapEyes)
+    }
+
+    @Test
+    fun `a row-interleaved mode is read as such and halves the height per eye`() {
+        // 3840x3840 interleaved is a full sphere for each eye, the same as an
+        // over-under file of the same size. Read at full height it would look
+        // like a flat square picture.
+        answers["Files.GetDirectory"] = result(
+            """{"files":[{"file":"smb://nas/a.mkv","label":"Reef","filetype":"file",
+                 "streamdetails":{"video":[{"width":3840,"height":3840,
+                                            "stereomode":"row_interleaved_lr"}]}}]}""",
+        )
+        val item = provider.browse("smb://nas/").single() as MediaNode.Item
+        assertEquals(NativeGlasses.PANO_ROW_INTERLEAVED, item.format.packing)
+        assertEquals(NativeGlasses.PANO_EQUIRECT_360, item.format.projection)
+    }
+
+    @Test
+    fun `the modes nothing here can split still fall back to inference`() {
+        // Checkerboard and column-interleaved each need their own fragment
+        // path. Until one exists, better flat than wrong.
+        for (mode in listOf("checkerboard_lr", "col_interleaved_lr")) {
+            answers["Files.GetDirectory"] = result(
+                """{"files":[{"file":"smb://nas/a.mkv","label":"Holiday","filetype":"file",
+                     "streamdetails":{"video":[{"width":1920,"height":1080,
+                                                "stereomode":"$mode"}]}}]}""",
+            )
+            val item = provider.browse("smb://nas/").single() as MediaNode.Item
+            assertEquals(mode, NativeGlasses.PANO_MONO, item.format.packing)
+            assertEquals(mode, SpatialFormat.Verdict.GUESSED, item.format.verdict)
+        }
     }
 
     @Test

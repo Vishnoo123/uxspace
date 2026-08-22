@@ -242,12 +242,18 @@ class HeadTracking(
         // frame get recentred against the old origin and the horizon tilts/drifts.
         haveRef = false
         haveRefPos = false
+        // Owned by the poll thread alone; see the read below.
+        val poseBuffer = FloatArray(7)
         pollThread = Thread {
             while (polling) {
                 if (NativeGlasses.isPoseFresh()) {
-                    val pose = NativeGlasses.getPose()
-                    // pose[3..6] is the orientation quaternion (w, x, y, z) for every device.
-                    if (pose.size >= 7) {
+                    // Into a buffer this thread owns. At 120 Hz the allocating
+                    // form was the largest steady source of garbage in the
+                    // process, and the collections landed as dropped frames on
+                    // the GL thread — felt as a stutter while turning the head,
+                    // which is the worst possible moment for one.
+                    val pose = poseBuffer
+                    if (NativeGlasses.getPoseInto(pose) >= 7) {
                         firstPoseArrived = true
                         feedPose(pose[3], pose[4], pose[5], pose[6])
                         // pose[0..2] is the world position (px, py, pz) on Carina only.

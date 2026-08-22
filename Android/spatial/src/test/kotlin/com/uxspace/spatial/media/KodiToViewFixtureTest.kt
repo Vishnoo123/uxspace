@@ -105,6 +105,18 @@ class KodiToViewFixtureTest {
                 SpatialFormat.Verdict.valueOf(expect.getString("verdict")),
                 format.verdict,
             )
+            assertEquals(
+                "$name: swapEyes",
+                expect.optBoolean("swapEyes", false),
+                format.swapEyes,
+            )
+            if (expect.has("anaglyphPair")) {
+                assertEquals(
+                    "$name: anaglyphPair",
+                    expect.getInt("anaglyphPair"),
+                    format.anaglyphPair,
+                )
+            }
         }
     }
 
@@ -138,6 +150,7 @@ class KodiToViewFixtureTest {
                 kodi.getInt("width"),
                 kodi.getInt("height"),
             )
+            assertEquals("$name: a guess never swaps the eyes", false, guess.swapEyes)
             assertEquals("$name: packing, unaided", expect.getInt("packing"), guess.packing)
             assertEquals(
                 "$name: projection, unaided",

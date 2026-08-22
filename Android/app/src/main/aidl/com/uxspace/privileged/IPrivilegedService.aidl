@@ -102,4 +102,21 @@ interface IPrivilegedService {
      * Pass a width of 0 to clear the request and let Android choose again.
      */
     void setPreferredDisplayMode(int displayId, int width, int height, float refreshRate) = 17;
+
+    /**
+     * Resize a task to the given bounds.
+     *
+     * The workspace belongs to the glasses' display, and Android drives that
+     * display as an extended desktop — so it launches activities into freeform
+     * windows. The workspace came up 575 by 747 on a panel 3840 across, with
+     * the system's own wallpaper filling the rest. On a screen somebody wears,
+     * unused panel is not spare room but lost field of view.
+     *
+     * An app cannot resize its own task in freeform, and it cannot ask to be
+     * launched fullscreen either: the windowing mode is a hidden option, and
+     * starting the activity from shell fails because it is not exported — as it
+     * should not be. From shell uid, resizing an already-running task is one
+     * call.
+     */
+    void resizeTask(int taskId, int left, int top, int right, int bottom) = 18;
 }

@@ -90,9 +90,17 @@ class WorkspaceActivity : Activity() {
                 // window goes. Given the display's own bounds it goes
                 // everywhere, and [hideSystemBars] takes care of what would
                 // otherwise be drawn on top.
-                val bounds = android.graphics.Rect()
-                display.getRectSize(bounds)
-                launchBounds = bounds
+                // The panel's own pixels, from its current mode.
+                //
+                // Not `getRectSize`, which is what this asked first and which
+                // reports the *app-usable* area — on a display running a
+                // desktop that is the default window size, and the workspace
+                // came up 575 by 747 on a panel 3840 across. The mode knows how
+                // many pixels are being scanned, which is the question.
+                val mode = display.mode
+                launchBounds = android.graphics.Rect(
+                    0, 0, mode.physicalWidth, mode.physicalHeight,
+                )
             }
             context.startActivity(
                 Intent(context, WorkspaceActivity::class.java)
@@ -127,12 +135,19 @@ class WorkspaceActivity : Activity() {
         // wearing the glasses has every reason to lock the phone and put it
         // away, and that is not a reason to stop drawing.
         setShowWhenLocked(true)
+        // Before the content view: this decides how the view is *laid out*, and
+        // deciding it afterwards leaves the first layout inset by the system
+        // bars. Thirty rows of a 1080 panel is most of a degree of field of
+        // view, and it also puts the surface at 1920x1050 while the geometry is
+        // being built for 1920x1080 — a three per cent stretch nobody would
+        // name but everybody would feel.
+        window.setDecorFitsSystemWindows(false)
         val view = WorkspaceSurfaceView(this)
         surfaceView = view
         setContentView(view)
-        // After the content view, not before: the window has no insets
-        // controller until there is a decor view to control, and asking early
-        // is a null dereference rather than a no-op.
+        // And this after it: there is no insets controller until there is a
+        // decor view to control, and asking early is a null dereference rather
+        // than a no-op.
         hideSystemBars()
         WorkspaceController.register(view.workspaceRenderer)
         // On the VITURE glasses the field-of-view edges are hard to see, so render into a
@@ -293,6 +308,8 @@ class WorkspaceActivity : Activity() {
      */
     fun onDisplayChanged() {
         choosePreferredMode()
+        // A mode change resizes the panel under the window.
+        claimTheWholePanel()
         // A mode change moves the presentation deadline with it, and in and out
         // of side-by-side it halves or doubles what one eye is.
         matchPredictionToDisplay()
@@ -320,13 +337,30 @@ class WorkspaceActivity : Activity() {
     private fun describePanelToRenderer(view: WorkspaceSurfaceView) {
         val onGlasses = GlassesUsb.isConnected(this)
         val mode = hostDisplay.mode
-        // Side-by-side puts two eyes in one frame, so an eye is half of it.
-        val eyeWidth = if (WorkspaceController.isStereo) {
-            mode.physicalWidth / 2
-        } else {
-            mode.physicalWidth
-        }
+        // Whether an eye gets half the frame is the *panel's* business, not the
+        // renderer's. In side-by-side the panel cuts every frame down the
+        // middle and sends half to each eye — whatever is drawn into it, and
+        // whether or not the renderer thinks it is drawing a stereo pair.
+        //
+        // Asking the renderer instead gave 3840 pixels to one eye during the
+        // moment the two disagreed, which is a vertical field of view of 14
+        // degrees where it should be 26: the whole world at half scale, from
+        // one badly-timed reading.
+        val panelSplits = NativeGlasses.getDisplayMode() == WorkspaceController.DISPLAY_MODE_SBS_3D
+        val eyeWidth = if (panelSplits) mode.physicalWidth / 2 else mode.physicalWidth
         val eyeHeight = mode.physicalHeight
+        // A shape no panel has is a shape read mid-switch: the glasses
+        // re-advertise when the mode changes, and for a moment the display
+        // reports the one it is leaving. `onDisplayChanged` asks again once it
+        // has settled.
+        if (eyeWidth * 9 < eyeHeight * 12) {
+            android.util.Log.i(
+                TAG,
+                "panel reports ${eyeWidth}x$eyeHeight an eye, which is no panel — " +
+                    "waiting for it to settle",
+            )
+            return
+        }
         val productId = GlassesUsb.attachedProductId(this)
         val fov = NativeGlasses.fovForPanel(productId, eyeWidth, eyeHeight)
 
@@ -432,8 +466,43 @@ class WorkspaceActivity : Activity() {
         NativeGlasses.setLookaheadMs(lookaheadMs)
     }
 
+    /**
+     * Asks for the whole panel, because the window this was given is a fraction
+     * of it.
+     *
+     * Android drives the glasses as an extended desktop, so it launches
+     * activities into freeform windows — and it sized this one 575 by 747 on a
+     * panel 3840 across, with the system wallpaper filling the rest. On a screen
+     * somebody wears, unused panel is not spare room: it is field of view that
+     * was paid for and is not being shown.
+     *
+     * Launch bounds were the obvious answer and are not enough; the desktop
+     * sizes the window regardless. An app cannot resize its own freeform task
+     * and cannot ask to be launched fullscreen — the windowing mode is a hidden
+     * option, and starting the activity from shell is refused because it is not
+     * exported, which is correct. So the request goes through the privileged
+     * helper, which resizes an already-running task in one call.
+     *
+     * Repeated on every start rather than done once: the panel changes shape
+     * when it switches between 2D and side-by-side, and a window sized for one
+     * is the wrong size for the other.
+     */
+    private fun claimTheWholePanel() {
+        val resize = WorkspaceController.resizeTask ?: run {
+            android.util.Log.i(TAG, "no privileged helper — the window stays whatever size it was given")
+            return
+        }
+        val mode = hostDisplay.mode
+        resize(taskId, 0, 0, mode.physicalWidth, mode.physicalHeight)
+        android.util.Log.i(
+            TAG,
+            "asked for the whole panel: ${mode.physicalWidth}x${mode.physicalHeight}",
+        )
+    }
+
     override fun onStart() {
         super.onStart()
+        claimTheWholePanel()
         // The display's timing is known once there is a window on it, and it
         // changes when the panel does — so this is asked again on every start
         // and on every display change rather than once.

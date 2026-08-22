@@ -83,6 +83,9 @@ class UxSpaceApp : Application() {
         WorkspaceController.createVirtualDisplay = { name, width, height, dpi, surface ->
             PrivilegedService.createVirtualDisplay(name, width, height, dpi, surface)
         }
+        WorkspaceController.resizeTask = { taskId, left, top, right, bottom ->
+            PrivilegedService.resizeTask(taskId, left, top, right, bottom)
+        }
         WorkspaceController.releaseVirtualDisplay = { displayId ->
             PrivilegedService.releaseVirtualDisplay(displayId)
         }

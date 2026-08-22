@@ -265,6 +265,11 @@ class PrivilegedServer() : IPrivilegedService.Stub() {
         )
     }
 
+    override fun resizeTask(taskId: Int, left: Int, top: Int, right: Int, bottom: Int) {
+        run("am", "task", "resize", taskId.toString(),
+            left.toString(), top.toString(), right.toString(), bottom.toString())
+    }
+
     override fun key(displayId: Int, keyCode: Int) {
         run("input", "-d", displayId.toString(), "keyevent", keyCode.toString())
     }

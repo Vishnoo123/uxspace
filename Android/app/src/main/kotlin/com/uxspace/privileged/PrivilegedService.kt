@@ -487,6 +487,18 @@ object PrivilegedService {
         onWorker { service?.injectTouch(displayId, x, y, action) }
     }
 
+    /**
+     * Resizes a task, which is how the workspace gets the whole panel.
+     *
+     * See the AIDL for why this needs shell uid: an app cannot resize its own
+     * freeform task, and it cannot ask to be launched fullscreen either.
+     */
+    fun resizeTask(taskId: Int, left: Int, top: Int, right: Int, bottom: Int) =
+        onWorker {
+            runCatching { service?.resizeTask(taskId, left, top, right, bottom) }
+                .onFailure { Log.w(TAG, "resizeTask failed", it) }
+        }
+
     fun key(displayId: Int, keyCode: Int) = onWorker { service?.key(displayId, keyCode) }
 
     fun text(displayId: Int, value: String) = onWorker { service?.text(displayId, value) }

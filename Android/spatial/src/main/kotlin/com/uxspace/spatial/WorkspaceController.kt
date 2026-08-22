@@ -77,6 +77,16 @@ object WorkspaceController {
         (name: String, width: Int, height: Int, densityDpi: Int, surface: Surface) -> Int?
     )? = null
 
+    /**
+     * Resizes a task to given bounds, through the privileged helper. Set by the
+     * app at startup; null when the helper is not up.
+     *
+     * The workspace uses it on itself, which is the only way it can have the
+     * whole panel: an app cannot resize its own freeform task.
+     */
+    @Volatile
+    var resizeTask: ((taskId: Int, left: Int, top: Int, right: Int, bottom: Int) -> Unit)? = null
+
     /** Releases a virtual display created via [createVirtualDisplay]. Set by the app at startup. */
     @Volatile
     var releaseVirtualDisplay: ((displayId: Int) -> Unit)? = null

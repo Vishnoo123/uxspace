@@ -50,6 +50,9 @@ int xr_display_mode(XrTracker *t);
 int xr_firmware(XrTracker *t, unsigned char *out, size_t cap);
 int xr_diag(XrTracker *t, long long *out);
 int xr_set_display_mode(XrTracker *t, unsigned char mode);
+int xr_predict(XrTracker *t, float w, float x, float y, float z, float dt_seconds,
+               float *out);
+int xr_angular_rate(XrTracker *t, float *out);
 
 // Panorama geometry and camera maths, from the crate's `render` feature.
 unsigned int xr_pano_vertex_count(unsigned int rings, unsigned int sectors);
@@ -505,6 +508,40 @@ Java_com_uxspace_glasses_NativeGlasses_panoViewProjection(
 JNIEXPORT jfloat JNICALL
 Java_com_uxspace_glasses_NativeGlasses_panoFovForZoom(JNIEnv *, jobject, jfloat zoom) {
     return xr_pano_fov_for_zoom(zoom);
+}
+
+/// Extrapolates an orientation forward by dtSeconds at the head's current
+/// angular rate. Writes [w, x, y, z] into `out`; returns 0 on success.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_predict(
+        JNIEnv *env, jobject, jfloat w, jfloat x, jfloat y, jfloat z, jfloat dtSeconds,
+        jfloatArray out) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t == nullptr || out == nullptr || env->GetArrayLength(out) < 4) {
+        return -1;
+    }
+    float q[4];
+    if (xr_predict(t, w, x, y, z, dtSeconds, q) != 0) {
+        return -1;
+    }
+    env->SetFloatArrayRegion(out, 0, 4, q);
+    return 0;
+}
+
+/// The head's current angular rate in radians per second, body frame, as
+/// [x, y, z]. Zero when nothing is tracking.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_getAngularRate(JNIEnv *env, jobject, jfloatArray out) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t == nullptr || out == nullptr || env->GetArrayLength(out) < 3) {
+        return -1;
+    }
+    float rate[3];
+    if (xr_angular_rate(t, rate) != 0) {
+        return -1;
+    }
+    env->SetFloatArrayRegion(out, 0, 3, rate);
+    return 0;
 }
 
 } // extern "C"

@@ -103,6 +103,36 @@ object NativeGlasses {
      */
     external fun getXrStateInto(out: FloatArray): Int
 
+    /**
+     * Extrapolates orientation `[w, x, y, z]` forward by [dtSeconds] at the head's
+     * current angular rate, writing `[w, x, y, z]` into [out]. Returns 0 on success.
+     *
+     * This is what closes the gap between when a pose was sampled and when the
+     * frame built from it reaches the panel. Uncorrected, that gap shows up as
+     * the whole scene sliding a little behind every head turn.
+     *
+     * The orientation is passed in rather than read here so a renderer can
+     * predict from the pose it has already recentred; body-frame angular rate is
+     * unaffected by recentring.
+     */
+    external fun predict(
+        w: Float,
+        x: Float,
+        y: Float,
+        z: Float,
+        dtSeconds: Float,
+        out: FloatArray,
+    ): Int
+
+    /**
+     * The head's current angular rate in radians per second, body frame, written
+     * into [out] as `[x, y, z]`. Returns 0 on success.
+     *
+     * Measured from the device's raw stream where that runs, and differentiated
+     * from the pose stream otherwise.
+     */
+    external fun getAngularRate(out: FloatArray): Int
+
     /** How far ahead to extrapolate the head pose, in milliseconds. */
     external fun setLookaheadMs(ms: Float)
 

@@ -18,6 +18,10 @@ android {
     buildFeatures {
         viewBinding = true
         aidl = true
+        // BuildConfig.DEBUG gates the display-mode probe, which has to stay out
+        // of a release build: it deliberately drives the panel into modes the
+        // glasses may not support.
+        buildConfig = true
     }
 
     buildTypes {

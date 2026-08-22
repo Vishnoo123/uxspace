@@ -25,7 +25,7 @@ point at the zenith and the nadir. Without the taper the two images disagree
 about which way is up near the poles, and the result cannot be fused.
 
 Usage:
-    holodeck_ods.py out.png [--width 4096] [--layout sbs|ou] [--samples 3]
+    holodeck_ods.py out.png [--width 4096] [--layout sbs|ou|mono] [--samples 3]
 """
 
 from __future__ import annotations
@@ -282,22 +282,25 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", help="PNG to write")
     parser.add_argument("--width", type=int, default=4096, help="width per eye")
-    parser.add_argument("--layout", choices=("sbs", "ou"), default="sbs")
+    parser.add_argument("--layout", choices=("sbs", "ou", "mono"), default="sbs")
     parser.add_argument("--samples", type=int, default=3, help="supersampling, per axis")
     args = parser.parse_args()
 
     width = args.width
     height = width // 2  # Equirectangular is 2:1 by definition.
 
-    print(f"left eye  {width}x{height}, {args.samples}x{args.samples} samples", file=sys.stderr)
-    left = render_eye(width, height, -1.0, args.samples)
-    print(f"right eye {width}x{height}", file=sys.stderr)
-    right = render_eye(width, height, +1.0, args.samples)
-
-    if args.layout == "sbs":
-        frame = np.concatenate([left, right], axis=1)
+    if args.layout == "mono":
+        # One eye at the centre: the same panorama, all of the pixel budget spent
+        # on resolution instead of on a second view. Sharper, and flat.
+        print(f"single view {width}x{height}, {args.samples}x{args.samples} samples", file=sys.stderr)
+        frame = render_eye(width, height, 0.0, args.samples)
     else:
-        frame = np.concatenate([left, right], axis=0)
+        print(f"left eye  {width}x{height}, {args.samples}x{args.samples} samples", file=sys.stderr)
+        left = render_eye(width, height, -1.0, args.samples)
+        print(f"right eye {width}x{height}", file=sys.stderr)
+        right = render_eye(width, height, +1.0, args.samples)
+        axis = 1 if args.layout == "sbs" else 0
+        frame = np.concatenate([left, right], axis=axis)
 
     from PIL import Image
 

@@ -1,111 +1,156 @@
-# UxSpace
+# UxSpace — VITURE Gen2 fork
 
 > **U✦Space** — *Your space. Any screen.*
 
-Turn **any AR/XR glasses** (or any external display) into a **head-tracked spatial
-workspace** — multiple virtual monitors floating in front of you, arranged in selectable
-layouts, that stay fixed in space as you look around.
+A head-tracked spatial desktop for XR glasses: virtual monitors floating around you
+that stay put in the room as you look about, plus a 360° video environment with
+stereoscopic 3D.
 
-UxSpace is vendor-agnostic by design: head tracking sits behind an interface, so adding
-another vendor (XREAL, Rokid, OpenXR, …) means writing one provider, not rewriting the
-app. It was **developed and tested on [VITURE](https://www.viture.com) glasses**, which
-is the current reference implementation.
+This is a fork of [darkclad/uxspace](https://github.com/darkclad/uxspace). Upstream is
+vendor-agnostic in design and built against VITURE's proprietary SDK in practice. **This
+fork replaces that SDK with an open driver and takes the Android side further, aimed
+squarely at one pair of glasses.**
 
-> **Fork note.** This fork replaces VITURE's proprietary SDK on the Android side with
-> [viture-v2](https://github.com/elasticjava/viture-v2), an open Rust driver built from
-> source as part of the build. No developer-access request, no vendored binaries. It
-> covers Gen2 glasses (Pro 2 XR and relatives); Carina/6DOF hardware still needs the
-> vendor SDK and is therefore unsupported here. See
-> [`Android/README.md`](Android/README.md#the-glasses-driver).
+---
 
-This is a monorepo with two independent implementations of the same idea, sharing a
-common architecture vocabulary (`tracking` / `viture` / `spatial`), the `UxSpace`
-identifier, and the proprietary VITURE SDK:
+## What is different here
 
-| Platform | Path | What it is | Status |
-|----------|------|------------|--------|
-| **Android** | [`Android/`](Android/) | A DeX-style spatial desktop driven from the phone — taskbar, app drawer, multi-window framework, phone-as-trackpad, BT keyboard/mouse. The glasses are a USB-C external display the app owns. | **Alpha PoC** — desktop, windowing, head tracking, hotkeys, raw-mouse path all work today. |
-| **Windows** | [`Windows/`](Windows/) | Up to three **virtual monitors** captured and rendered into the glasses in stereo, with 6DOF head tracking. Uses a forked IddCx virtual-display driver. | **W3 in progress** — driver, capture, stereo output, head tracking, multi-monitor live; settings/lifecycle still ahead. |
+### The vendor SDK is gone
 
-Android is the canonical reference for the shared layering; the Windows side mirrors
-its module contracts. See each project's `docs/ARCHITECTURE.md`.
+Upstream needs VITURE's proprietary SDK — a 174 MB download you have to request
+developer access for, vendor by hand into the build, and cannot redistribute. Without it
+the Android app does not compile.
 
-## 360° video
+Here the glasses are driven by **[viture-v2](https://github.com/elasticjava/viture-v2)**,
+an open Rust implementation of the Gen2 wire protocol, built from source as part of the
+normal Gradle build. Clone and run `./gradlew assembleDebug`; nothing else to fetch, no
+account, no blobs in the tree. CI fails the build if a vendor binary reappears.
 
-The Android side plays equirectangular 360° video as the environment around you — with
-head tracking, pinch to zoom, and stereoscopic 3D where the footage carries it. Hand a
-video to UxSpace from any file manager ("Open with"), or pick one in the settings panel
-under **360° & 3D**.
+The protocol was reverse engineered rather than licensed — see
+[PROTOCOL.md](https://github.com/elasticjava/viture-v2/blob/master/PROTOCOL.md). That
+also unlocked things the SDK does not expose, such as switching the panel into its
+side-by-side 3D mode from software.
 
-Zooming a panorama narrows the field of view rather than moving the camera; there is
-nothing to move towards, because the image is at infinity.
+### 360° video as the environment
 
-Stereoscopic 360° files carry both eyes in one frame, usually stacked. UxSpace guesses
-the packing from the file name and the frame's shape and lets you correct it — the
-convention is recorded in an `st3d` box that Android's media APIs do not expose. A sender
-that knows can declare it in the `com.uxspace.extra.PANORAMA_LAYOUT` intent extra.
+Point UxSpace at an equirectangular video — from the phone's library, from any file
+manager's "Open with", or a built-in demo — and it becomes the world around you rather
+than a rectangle in front of you. Head tracking looks around it; pinch zooms by
+narrowing the field of view, the way a lens does, because there is nothing to move
+closer to.
 
-Turning on **Side-by-side 3D** renders a separate image per eye and switches the glasses
-into their side-by-side display mode, where each half of a 3840×1080 frame reaches one
-eye at a full 1920×1080. That applies to the workspace as well as to video.
+Stereoscopic 360° works where the footage carries it. Both eyes share a camera and
+differ only in which half of the frame they sample: the depth is already encoded in the
+two images, and displacing the camera inside the sphere would add parallax against
+geometry that is not there.
 
-The geometry and the per-frame camera come from the Rust driver — see the
-[`render` feature](https://github.com/elasticjava/viture-v2#the-render-feature).
+The sphere and the per-frame camera are computed in the Rust driver and travel through
+direct buffers, so neither crosses the JNI boundary as a copy.
+
+### Stereoscopic 3D for the workspace too
+
+Switching on side-by-side 3D renders a separate image per eye and puts the glasses into
+their 3840×1080 mode, where each half of the frame reaches one eye at a full 1920×1080.
+That applies to the desktop and its windows, not only to video.
+
+### Head-motion prediction
+
+A frame is not seen when it is drawn — it is queued, composited and scanned out, which
+at 60 Hz is two or three refreshes. Uncorrected, the whole scene visibly trails a head
+turn and then catches up when you stop.
+
+The device only reports angular rate on a stream that cannot run alongside poses, so the
+driver differentiates the 120 Hz pose stream instead and the renderer aims the camera at
+where the head will be when the light arrives. The frame log reports the measured turn
+rate, so this is checkable rather than a claim.
+
+### It measures itself
+
+`UxSpace/Frames` in logcat reports, every few hundred frames, the median, 95th
+percentile and worst frame — split into how long a frame takes to build and how long
+until the next one starts — with a per-phase breakdown and the head's turn rate. Stutter
+in a head-locked display is a tail problem, and an average hides it.
+
+### Test material you can trust
+
+Openly licensed 360° footage is almost all monoscopic, and the little that is
+stereoscopic is too soft to judge a player by. `tools/holodeck_ods.py` renders a
+reference panorama instead — a grid room in proper omnidirectional stereo, sharp by
+construction, with disparity computed from the scene. `tools/holodeck_encode.sh` turns
+it into a file and puts it on the phone.
+
+---
+
+## The glasses this is tuned for
+
+**VITURE Pro 2 XR** is the reference, and the only hardware this fork is tested on.
+
+| | |
+|---|---|
+| Panel | 1920×1080 per eye, 60 Hz over USB-C DisplayPort |
+| Field of view | 50° diagonal — about 44° across and 26° down, which is what the panorama's default view angle is set to so the image is life-size |
+| Tracking | 3DOF, pose at 120 Hz over vendor-defined USB HID |
+| 3D | 3840×1080 side-by-side, switched from software |
+
+Its Gen2 relatives — the **VITURE Pro XR**, **VITURE One** and siblings that speak
+protocol V2 — use the same driver and should work; they differ mainly in field of view.
+The driver accepts any VITURE product id rather than an allow-list, so a new model does
+not need a code change to be tried.
+
+**Not supported here:** Carina and Luma Ultra. Their 6DOF comes from VIO running inside
+the proprietary SDK, which this fork does not ship. The entry points remain so the code
+still links, and report that they are unavailable.
+
+Upstream's vendor-agnostic layering is intact, so another vendor is still one provider
+away — but nothing besides VITURE Gen2 has been written or tested here.
+
+---
+
+## What you need
+
+- A **Pixel 9** or comparable Android phone with USB-C DisplayPort alt mode. Android 13
+  or newer.
+- The glasses on the phone's USB-C port.
+- **Wireless charging** if you want to run for long: the phone's only USB-C port is
+  taken by the glasses. A USB-C hub with DisplayPort alt mode *and* Power Delivery
+  pass-through works too, but a plain data hub does not — the video needs alt mode.
+- ADB wireless debugging enabled once, so UxSpace can start its own shell-uid helper.
+  That helper is what creates trusted virtual displays for the workspace; see
+  [`Android/docs/PRIVILEGE.md`](Android/docs/PRIVILEGE.md).
+
+```
+git clone --recurse-submodules https://github.com/elasticjava/uxspace.git
+cd uxspace/Android
+./gradlew installDebug
+```
+
+The Rust driver is built for `aarch64-linux-android` as part of that. You need a Rust
+toolchain with that target and the Android NDK; everything else Gradle fetches.
+
+---
 
 ## Repository layout
 
 ```
 UxSpace/
-├── Android/      Android app (Kotlin/Compose + native VITURE SDK)  — see Android/README.md
-├── Windows/      Windows app + IddCx driver (C++17 / DX11 / WDK)   — see Windows/README.md
-└── Viture/       Proprietary VITURE SDK (Android + Windows)        — NOT committed (see below)
+├── Android/                  the app — see Android/README.md
+│   └── glasses/viture-v2/    the open driver, as a submodule
+├── Windows/                  the Windows app and its IddCx display driver
+└── tools/                    the holodeck panorama renderer
 ```
 
+The Windows side is upstream's and is untouched by this fork; it still expects the
+proprietary SDK.
+
 Both projects were merged in with their full upstream histories preserved via
-`git subtree`; the original per-project commits are reachable as ancestors of `main`.
+`git subtree`, so the original commits are reachable as ancestors.
 
-## The VITURE SDK is not committed
+---
 
-`Viture/` holds the proprietary VITURE SDK (~174 MB: native `.so`/`.dll` binaries,
-headers, demos). It **must not be committed or redistributed** and is git-ignored at
-the repo root.
+## Licence
 
-Download it from the [VITURE Developer portal](https://www.viture.com/developer) and
-place it at `Viture/SDK/` so both builds can find it:
+The Android project is Apache 2.0 (`Android/LICENSE`). The Windows `driver/` is a fork of
+Microsoft's `IddSampleDriver` and keeps its MIT licence
+(`Windows/driver/UPSTREAM_LICENSE`). The viture-v2 driver is MIT.
 
-- **Android** vendors it into the `:glasses` module's `jniLibs` / `cpp/include` (paths
-  git-ignored). See `Android/docs/ARCHITECTURE.md`.
-- **Windows** resolves `Viture/SDK/Windows` automatically (`viture/CMakeLists.txt` tries
-  a vendored `viture/sdk/` copy first, then this sibling path; override with
-  `-DUXSPACE_VITURE_SDK_DIR=<path>`). Five runtime DLLs ship next to the exe.
-
-## Hardware
-
-UxSpace targets any AR/XR glasses that present as an external display and can supply a
-head pose. The capability tiers it adapts to:
-
-- **6DOF (rotation + translation)** — the full experience; the workspace stays fixed in
-  world space as you move and look around.
-- **3DOF (rotation only)** — the same tracker interface degrades gracefully; the UI
-  hides translation controls.
-- **No head tracker / any external display** — `PINNED` view + multiple virtual screens
-  keep working.
-
-**Reference hardware (developed and tested on):**
-
-- **VITURE Luma / Luma Pro / Carina** — 6DOF via the SDK's bundled VIO.
-- **VITURE Gen1 / Gen2** — 3DOF.
-
-Other vendors (XREAL, Rokid, OpenXR, …) are not yet implemented but are a deliberate,
-low-friction extension point — only `app` knows which vendor is in use.
-
-## License
-
-The Android project is licensed under the Apache License 2.0 (`Android/LICENSE`). The
-Windows `driver/` is a fork of Microsoft's `IddSampleDriver` and retains its MIT license
-(`Windows/driver/UPSTREAM_LICENSE`). The VITURE SDK is proprietary and is not part of
-this repository.
-
-## Contact
-
-Maintained by Demian Vladi — [demianvladi@gmail.com](mailto:demianvladi@gmail.com).
+Upstream UxSpace is by Demian Vladi — [demianvladi@gmail.com](mailto:demianvladi@gmail.com).

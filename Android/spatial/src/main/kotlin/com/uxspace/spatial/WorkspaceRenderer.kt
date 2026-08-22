@@ -15,6 +15,7 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.util.Log
 import android.widget.Toast
+import com.uxspace.glasses.NativeGlasses
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -352,6 +353,40 @@ class WorkspaceRenderer(
      */
     @Volatile private var halfIpdMetres = DEFAULT_IPD_METRES / 2f
 
+    /**
+     * Frame timing, reported every few hundred frames. Rotation latency and
+     * stutter are the two things head-locked rendering is judged on, and neither
+     * is visible from a screenshot.
+     */
+    private val frameTimer = FrameTimer(
+        "UxSpace/Frames",
+        arrayOf("setup", "pano", "screens", "windows", "chrome", "capture"),
+    )
+
+    private object Phase {
+        const val SETUP = 0
+        const val PANO = 1
+        const val SCREENS = 2
+        const val WINDOWS = 3
+        const val CHROME = 4
+        const val CAPTURE = 5
+    }
+
+    /** Scratch for [NativeGlasses.getXrStateInto]; GL thread only. */
+    private val xrScratch = FloatArray(13)
+    private var lastPoseCount = -1L
+
+    /** `System.nanoTime` of the newest pose; 0 until one arrives. */
+    @Volatile private var headPoseNanos = 0L
+
+    @Volatile private var headLookaheadSeconds = DEFAULT_LOOKAHEAD_SECONDS
+
+    /** Scratch for the predicted orientation; GL thread only. */
+    private val predictedHead = FloatArray(4)
+
+    /** Scratch for the angular rate reported in the frame log. */
+    private val rateScratch = FloatArray(3)
+
     /** Per-eye scratch matrices. GL thread only. */
     private val eyeShift = FloatArray(16)
     private val eyeView = FloatArray(16)
@@ -432,7 +467,31 @@ class WorkspaceRenderer(
         headX = x
         headY = y
         headZ = z
+        // When, so the renderer can tell how stale this pose is by the time it
+        // draws with it. Poses arrive on their own thread at 120 Hz and are
+        // consumed at the frame rate, so one is anywhere from nothing to a full
+        // sample old before it is used.
+        headPoseNanos = System.nanoTime()
     }
+
+    /**
+     * How far ahead of the newest pose to aim the camera, in seconds, on top of
+     * that pose's age.
+     *
+     * A frame is not seen when it is drawn. It is queued, composited and
+     * scanned out, which at 60 Hz is two or three refreshes — long enough that
+     * an uncorrected image visibly trails a head turn and then catches up when
+     * you stop. Predicting forward by roughly that much puts the image where the
+     * head will be when the light arrives.
+     *
+     * Too much is worse than too little: over-prediction overshoots each turn
+     * and springs back, which reads as wobble rather than lag.
+     */
+    fun setHeadLookaheadMs(ms: Float) {
+        headLookaheadSeconds = (ms / 1000f).coerceIn(0f, MAX_LOOKAHEAD_SECONDS)
+    }
+
+    val headLookaheadMs: Float get() = headLookaheadSeconds * 1000f
 
     /**
      * Feed the recentred head position (metres) for positional parallax. Only 6DOF tracking
@@ -1102,6 +1161,32 @@ class WorkspaceRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        frameTimer.beginFrame()
+        try {
+            drawFrame()
+        } finally {
+            frameTimer.endFrame {
+                val poses = NativeGlasses.getXrStateInto(xrScratch).let {
+                    if (it >= 13) xrScratch[11].toLong() else -1L
+                }
+                val delta = if (lastPoseCount >= 0) poses - lastPoseCount else -1
+                lastPoseCount = poses
+                val turn = if (NativeGlasses.getAngularRate(rateScratch) == 0) {
+                    val speed = kotlin.math.sqrt(
+                        rateScratch[0] * rateScratch[0] +
+                            rateScratch[1] * rateScratch[1] +
+                            rateScratch[2] * rateScratch[2],
+                    )
+                    "  turn %.2f rad/s  lead %.0f ms".format(speed, headLookaheadMs)
+                } else {
+                    ""
+                }
+                if (delta >= 0) "poses/window $delta$turn" else turn.trim()
+            }
+        }
+    }
+
+    private fun drawFrame() {
         if (bandDirty) applyBand()
         drainGlTasks()
         drainPendingApps()
@@ -1115,6 +1200,7 @@ class WorkspaceRenderer(
         // Once per frame regardless of how many eyes follow: state, then pixels.
         updateInteractions()
         panorama.beginFrame()
+        frameTimer.phase(Phase.SETUP)
 
         if (stereo) {
             // Side-by-side. The glasses take a 3840x1080 frame and send its left
@@ -1126,7 +1212,9 @@ class WorkspaceRenderer(
             drawEye(MONO)
         }
 
+        frameTimer.phase(Phase.CHROME)
         runCapturePipeline()
+        frameTimer.phase(Phase.CAPTURE)
     }
 
     /**
@@ -1170,6 +1258,7 @@ class WorkspaceRenderer(
                 aspect = fullViewportAspect(),
             )
             applyViewport(eye)
+            frameTimer.phase(Phase.PANO)
         }
         drawScene()
     }
@@ -1241,6 +1330,8 @@ class WorkspaceRenderer(
                 WorkspaceController.notifyTaskbarHover(i, hovering)
             }
         }
+
+        frameTimer.phase(Phase.SCREENS)
 
         // App-window pass — each launched activity is a separate trusted display sampled
         // as its own quad drawn *inside* its host slot's quad. Both the slot and the
@@ -1331,6 +1422,7 @@ class WorkspaceRenderer(
             }
         }
 
+        frameTimer.phase(Phase.WINDOWS)
         drawChrome()
     }
 
@@ -3919,12 +4011,32 @@ class WorkspaceRenderer(
             viewQ[0] = 1f; viewQ[1] = 0f; viewQ[2] = 0f; viewQ[3] = 0f
             return
         }
+        // Aim the camera at where the head will be when this frame is seen, not
+        // where it was when the pose was read. See [setHeadLookaheadMs].
+        var hw = headW; var hx = headX; var hy = headY; var hz = headZ
+        val sampledAt = headPoseNanos
+        if (sampledAt != 0L) {
+            val age = (System.nanoTime() - sampledAt).coerceAtLeast(0L) / 1e9f
+            // A pose this old means the stream has stalled, and the angular rate
+            // that goes with it is just as stale — extrapolating from it would
+            // sail the view off on the last motion it saw.
+            if (age < STALE_POSE_SECONDS) {
+                val dt = (age + headLookaheadSeconds).coerceAtMost(MAX_LOOKAHEAD_SECONDS)
+                if (NativeGlasses.predict(hw, hx, hy, hz, dt, predictedHead) == 0) {
+                    hw = predictedHead[0]
+                    hx = predictedHead[1]
+                    hy = predictedHead[2]
+                    hz = predictedHead[3]
+                }
+            }
+        }
+
         // Compose head pose with the recenter anchor: effective = head * anchor. The view
         // matrix is the inverse of that rotation (conjugate of the unit quaternion).
-        val ew = headW * anchorW - headX * anchorX - headY * anchorY - headZ * anchorZ
-        val ex = headW * anchorX + headX * anchorW + headY * anchorZ - headZ * anchorY
-        val ey = headW * anchorY - headX * anchorZ + headY * anchorW + headZ * anchorX
-        val ez = headW * anchorZ + headX * anchorY - headY * anchorX + headZ * anchorW
+        val ew = hw * anchorW - hx * anchorX - hy * anchorY - hz * anchorZ
+        val ex = hw * anchorX + hx * anchorW + hy * anchorZ - hz * anchorY
+        val ey = hw * anchorY - hx * anchorZ + hy * anchorW + hz * anchorX
+        val ez = hw * anchorZ + hx * anchorY - hy * anchorX + hz * anchorW
         // The panorama is drawn from the same orientation, so the video cannot
         // drift against the windows in front of it.
         viewQ[0] = ew; viewQ[1] = ex; viewQ[2] = ey; viewQ[3] = ez
@@ -4013,6 +4125,19 @@ class WorkspaceRenderer(
 
         /** [drawEye] argument for a single image covering the whole surface. */
         const val MONO = -1
+
+        /**
+         * Default head-motion prediction, in seconds. Roughly a frame and a half
+         * at 60 Hz — enough to cover the compositor and scanout without
+         * overshooting hard enough to wobble.
+         */
+        const val DEFAULT_LOOKAHEAD_SECONDS = 0.025f
+
+        /** Prediction is never asked to reach further than this. */
+        const val MAX_LOOKAHEAD_SECONDS = 0.080f
+
+        /** A pose older than this means the stream stalled; stop predicting. */
+        const val STALE_POSE_SECONDS = 0.15f
 
         /** Adult median interpupillary distance; the default eye separation in stereo. */
         const val DEFAULT_IPD_METRES = 0.063f

@@ -59,6 +59,16 @@ import com.uxspace.spatial.WorkspaceRenderer
  */
 const val EXTRA_PANORAMA_LAYOUT = "com.uxspace.extra.PANORAMA_LAYOUT"
 
+/**
+ * Debug-only intent extra that runs [com.uxspace.spatial.DisplayModeProbe].
+ *
+ * The panel's mode numbers are not documented and there is no way to ask which
+ * exist, so the only way to find a mode faster than 60 Hz is to try each and
+ * watch what Android ends up with. Ignored in release builds, where deliberately
+ * blanking someone's glasses is not a feature.
+ */
+const val EXTRA_PROBE_DISPLAY_MODES = "com.uxspace.extra.PROBE_DISPLAY_MODES"
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -105,9 +115,18 @@ class MainActivity : ComponentActivity() {
 
     /** Reacts when the glasses are plugged in or out while the panel is open. */
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = syncGlasses()
-        override fun onDisplayRemoved(displayId: Int) = syncGlasses()
-        override fun onDisplayChanged(displayId: Int) = syncGlasses()
+        // The display-mode probe makes the glasses drop off and come back on
+        // purpose. Reacting to that would tear the workspace down, close the USB
+        // session with it, and leave the probe unable to put the panel back — so
+        // while it runs, the churn is ignored and one sync follows at the end.
+        override fun onDisplayAdded(displayId: Int) = syncUnlessProbing()
+        override fun onDisplayRemoved(displayId: Int) = syncUnlessProbing()
+        override fun onDisplayChanged(displayId: Int) = syncUnlessProbing()
+
+        private fun syncUnlessProbing() {
+            if (com.uxspace.spatial.DisplayModeProbe.running) return
+            syncGlasses()
+        }
     }
 
     /** Re-evaluates whether any physical keyboard is attached whenever the input
@@ -466,6 +485,7 @@ class MainActivity : ComponentActivity() {
         requestVideoPermissionIfNeeded()
         renderStatus()
         playIfPanorama(intent)
+        runDebugProbeIfRequested(intent)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -494,6 +514,17 @@ class MainActivity : ComponentActivity() {
      * If the workspace is not up yet the request is still made: the layer holds it
      * until the renderer has a surface for the decoder to write into.
      */
+    private fun runDebugProbeIfRequested(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        if (!intent.getBooleanExtra(EXTRA_PROBE_DISPLAY_MODES, false)) return
+        Log.i("UxSpace/Main", "starting the display-mode probe")
+        com.uxspace.spatial.DisplayModeProbe.run(this) {
+            // One sync at the end, for the display churn that was ignored while
+            // the probe was running.
+            mainHandler.post { syncGlasses() }
+        }
+    }
+
     private fun playIfPanorama(intent: Intent) {
         if (intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
@@ -530,6 +561,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         playIfPanorama(intent)
+        runDebugProbeIfRequested(intent)
         if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
             val dev = intent.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)
             Log.i(

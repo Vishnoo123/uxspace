@@ -20,7 +20,10 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.uxspace.glasses.NativeGlasses
 import com.uxspace.spatial.Layout
+import com.uxspace.spatial.PanoramaCatalogue
+import com.uxspace.spatial.PanoramaLayer
 import com.uxspace.spatial.WorkspaceController
 import com.uxspace.spatial.WorkspaceRenderer.ViewMode
 
@@ -47,6 +50,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         WINDOWS("Windows"),
         TASKBAR("Taskbar"),
         CAPTURE("Capture"),
+        IMMERSION("360° & 3D"),
         PRIVILEGED("Privileged"),
         ABOUT("About"),
     }
@@ -107,12 +111,14 @@ class SettingsView(context: Context) : LinearLayout(context) {
         super.onAttachedToWindow()
         WorkspaceController.addZoomListener(zoomListener)
         com.uxspace.privileged.PrivilegedService.addListener(privilegedListener)
+        WorkspaceController.addPanoramaListener(panoramaListener)
         renderAll()
     }
 
     override fun onDetachedFromWindow() {
         WorkspaceController.removeZoomListener(zoomListener)
         com.uxspace.privileged.PrivilegedService.removeListener(privilegedListener)
+        WorkspaceController.removePanoramaListener(panoramaListener)
         super.onDetachedFromWindow()
     }
 
@@ -133,6 +139,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
                 renderScreenBand(WorkspaceController.currentScreenBand())
             }
             Tab.CAPTURE -> renderRecording(WorkspaceController.isRecording)
+            Tab.IMMERSION -> renderPanoramaStatus()
             else -> Unit
         }
     }
@@ -185,6 +192,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
             Tab.WINDOWS -> buildWindowsTab()
             Tab.TASKBAR -> buildTaskbarTab()
             Tab.CAPTURE -> buildCaptureTab()
+            Tab.IMMERSION -> buildImmersionTab()
             Tab.PRIVILEGED -> buildPrivilegedTab()
             Tab.ABOUT -> buildAboutTab()
         }
@@ -293,6 +301,16 @@ class SettingsView(context: Context) : LinearLayout(context) {
         Layout.TWO_SBS -> if (idx == 0) "Left" else "Right"
         Layout.THREE_SBS -> when (idx) { 0 -> "Left"; 1 -> "Center"; else -> "Right" }
         Layout.THREE_VHV -> when (idx) { 0 -> "Left (V)"; 1 -> "Center (H)"; else -> "Right (V)" }
+        // Named by where you have to turn to face them, which is what you actually
+        // think in when the workspace goes all the way round.
+        Layout.DOME_SIX -> when (idx) {
+            0 -> "Front"
+            1 -> "Front right"
+            2 -> "Back right"
+            3 -> "Behind"
+            4 -> "Back left"
+            else -> "Front left"
+        }
     }
 
     // endregion
@@ -794,6 +812,166 @@ class SettingsView(context: Context) : LinearLayout(context) {
         if (!::recordingButton.isInitialized) return
         recordingButton.text = if (recording) "Stop recording" else "Record"
         stylePill(recordingButton, recording)
+    }
+
+    // endregion
+
+    // region 360° and 3D tab
+
+    private var panoramaStatusLabel: TextView? = null
+
+    private val panoramaListener: () -> Unit = { mainHandler.post { renderPanoramaStatus() } }
+
+    /**
+     * The 360° player and the stereo switch.
+     *
+     * Playing a panorama and rendering in stereo are separate: a 2D 360° film is
+     * still worth watching on a flat panel, and the workspace itself gains depth
+     * from stereo whether or not a video is open.
+     */
+    private fun buildImmersionTab(): View = LinearLayout(context).apply {
+        orientation = VERTICAL
+
+        addView(sectionLabel("Now playing"))
+        val status = TextView(context).apply {
+            textSize = 13f
+            setTextColor(LABEL_COLOR)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        panoramaStatusLabel = status
+        addView(status)
+        addView(spacer(dp(10)))
+
+        val transport = LinearLayout(context).apply { orientation = HORIZONTAL }
+        transport.addView(
+            pillButton("Play / pause") { WorkspaceController.togglePanoramaPlayback() },
+            weightedLp().apply { marginEnd = dp(6) },
+        )
+        transport.addView(
+            pillButton("−10 s") { WorkspaceController.seekPanorama(-10_000) },
+            weightedLp().apply { marginEnd = dp(6) },
+        )
+        transport.addView(
+            pillButton("+10 s") { WorkspaceController.seekPanorama(10_000) },
+            weightedLp().apply { marginEnd = dp(6) },
+        )
+        transport.addView(
+            pillButton("Stop") { WorkspaceController.closePanorama() },
+            weightedLp(),
+        )
+        addView(transport)
+        addView(spacer(dp(14)))
+
+        addView(sectionLabel("View"))
+        addView(
+            tunedSliderRow(
+                label = "Zoom",
+                min = 0.5f, max = 4f,
+                current = WorkspaceController.panoramaZoom,
+                format = { "%.1f×".format(it) },
+            ) { WorkspaceController.setPanoramaZoom(it) },
+        )
+        addView(
+            backedToggleRow(
+                label = "Video replaces the workspace",
+                current = WorkspaceController.isPanoramaImmersive,
+            ) { WorkspaceController.setPanoramaImmersive(it) },
+        )
+        addView(spacer(dp(14)))
+
+        addView(sectionLabel("Stereo 3D"))
+        addView(
+            subLabel(
+                "Renders a separate image per eye and switches the glasses to their " +
+                    "side-by-side mode. The picture drops out for a moment while the " +
+                    "video link renegotiates.",
+            ),
+        )
+        addView(
+            backedToggleRow(
+                label = "Side-by-side 3D",
+                current = WorkspaceController.isStereo,
+            ) { WorkspaceController.setStereo(it) },
+        )
+        addView(
+            tunedSliderRow(
+                label = "Eye separation",
+                min = 52f, max = 78f,
+                current = WorkspaceController.ipdMillimetres,
+                format = { "%.0f mm".format(it) },
+            ) { WorkspaceController.setIpdMillimetres(it) },
+        )
+        addView(spacer(dp(14)))
+
+        addView(sectionLabel("Frame packing"))
+        addView(
+            subLabel(
+                "Guessed from the file name and the frame shape. Override it if a 3D " +
+                    "video looks doubled or flat.",
+            ),
+        )
+        val packing = LinearLayout(context).apply { orientation = HORIZONTAL }
+        listOf(
+            "2D" to NativeGlasses.PANO_MONO,
+            "Over-under" to NativeGlasses.PANO_OVER_UNDER,
+            "Side-by-side" to NativeGlasses.PANO_SIDE_BY_SIDE,
+        ).forEachIndexed { i, (label, value) ->
+            packing.addView(
+                pillButton(label) { WorkspaceController.setPanoramaStereoLayout(value) },
+                weightedLp().apply { if (i < 2) marginEnd = dp(6) },
+            )
+        }
+        addView(packing)
+        addView(spacer(dp(14)))
+
+        addView(sectionLabel("Library"))
+        val local = PanoramaCatalogue.localVideos(context)
+        if (local.isEmpty() && !PanoramaCatalogue.canReadLocalVideos(context)) {
+            addView(
+                subLabel(
+                    "UxSpace cannot see the phone's videos. Grant it access to media " +
+                        "in Android's app settings to list them here.",
+                ),
+            )
+        } else if (local.isEmpty()) {
+            addView(subLabel("No videos on this phone yet."))
+        }
+        (local + PanoramaCatalogue.demos).forEach { source ->
+            addView(buildPanoramaRow(source))
+        }
+    }
+
+    private fun buildPanoramaRow(source: PanoramaLayer.Source): View =
+        LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(6) }
+            val name = TextView(context).apply {
+                text = source.label
+                textSize = 12f
+                setTextColor(LABEL_COLOR)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            }
+            val kind = TextView(context).apply {
+                text = PanoramaCatalogue.layoutLabel(source.layout)
+                textSize = 11f
+                setTextColor(SECTION_LABEL)
+                minWidth = dp(96)
+                gravity = Gravity.END
+            }
+            addView(name, LayoutParams(0, WRAP, 1f))
+            addView(kind, LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) })
+            addView(pillButton("Play") { WorkspaceController.openPanorama(source) })
+        }
+
+    private fun renderPanoramaStatus() {
+        val label = panoramaStatusLabel ?: return
+        val source = WorkspaceController.panoramaSource
+        label.text = when {
+            source == null -> "Nothing playing"
+            else -> "${source.label} · ${WorkspaceController.panoramaStatus.name.lowercase()}"
+        }
     }
 
     // endregion

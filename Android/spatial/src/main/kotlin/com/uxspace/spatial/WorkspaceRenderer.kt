@@ -333,6 +333,49 @@ class WorkspaceRenderer(
     @Volatile private var screenBand = DEFAULT_SCREEN_BAND
     @Volatile private var bandDirty = false
 
+    /** The band rectangle computed by `applyBand`, in pixels. GL thread only. */
+    private var bandW = 0
+    private var bandH = 0
+
+    /**
+     * Whether to render a side-by-side stereo pair. Set together with the glasses'
+     * display mode: the panel has to be in a side-by-side mode (0x32 and friends) for
+     * the two halves to reach the two eyes, and a stereo frame sent to a 2D mode looks
+     * like two shrunken copies of the desktop.
+     */
+    @Volatile private var stereo = false
+
+    /**
+     * Half the interpupillary distance, in metres. 63 mm is the adult median, so each
+     * eye sits 31.5 mm off the head centre. Wrong by a few millimetres costs a little
+     * depth accuracy; wrong by a lot is uncomfortable, which is why it is adjustable.
+     */
+    @Volatile private var halfIpdMetres = DEFAULT_IPD_METRES / 2f
+
+    /** Per-eye scratch matrices. GL thread only. */
+    private val eyeShift = FloatArray(16)
+    private val eyeView = FloatArray(16)
+
+    /**
+     * The orientation [buildView] last built its matrix from, as `[w, x, y, z]`.
+     * GL thread only.
+     */
+    private val viewQ = floatArrayOf(1f, 0f, 0f, 0f)
+
+    /**
+     * The 360° environment. Idle and free until a video is opened, at which point
+     * it becomes the backdrop everything else is drawn over.
+     */
+    private val panorama = PanoramaLayer()
+
+    /**
+     * Whether an open panorama replaces the workspace rather than sitting behind
+     * it. On, the virtual screens and their windows are not drawn — only the
+     * video, the cursor and the on-screen chrome — which is what "watch a film"
+     * means. Off, the video is a backdrop and the desktop floats in it.
+     */
+    @Volatile private var panoramaImmersive = true
+
     /**
      * Pinch-driven projection zoom, anchored at the cursor's NDC position at the moment
      * of the pinch. 1.0 = identity; 2.0 = everything twice as large. Kept *per view mode*
@@ -360,6 +403,13 @@ class WorkspaceRenderer(
     private val viewMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
     private val viewProjection = FloatArray(16)
+
+    /**
+     * The view-projection from the head centre, used for cursor picking. In stereo
+     * [viewProjection] ends the frame holding whichever eye was drawn last, and picking
+     * against one eye puts the cursor half an IPD off where it looks.
+     */
+    private val centreViewProjection = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
 
     // Scratch for unprojecting the cursor onto the desktop plane.
@@ -841,6 +891,7 @@ class WorkspaceRenderer(
 
     /** Release the desktop, every screen, and their GL resources. Call on the GL thread. */
     fun releaseAll() {
+        panorama.releaseGl()
         desktop?.release()
         desktop = null
         extraScreens.forEach { it.release() }
@@ -903,6 +954,8 @@ class WorkspaceRenderer(
         solidUMvp = GLES20.glGetUniformLocation(solidProgram, "uMvp")
         solidUColor = GLES20.glGetUniformLocation(solidProgram, "uColor")
 
+        panorama.onSurfaceCreated()
+
         screenQuad = directBufferOf(SCREEN_QUAD_VERTICES)
         cursorArrow = directBufferOf(CURSOR_ARROW_VERTICES)
         scrimQuad = directBufferOf(SCRIM_QUAD_VERTICES)
@@ -936,22 +989,89 @@ class WorkspaceRenderer(
     }
 
     /**
+     * Render a side-by-side stereo pair instead of a single image. Safe to call from any
+     * thread; takes effect on the next frame.
+     *
+     * The caller is responsible for putting the glasses into a side-by-side display mode
+     * first — see `NativeGlasses.setDisplayMode`. The two have to agree: a stereo frame
+     * on a 2D panel shows two half-width copies, and a mono frame on a 3D panel shows
+     * the left half of the desktop to both eyes.
+     */
+    fun setStereo(enabled: Boolean) {
+        if (stereo == enabled) return
+        stereo = enabled
+        bandDirty = true
+    }
+
+    /** Whether the renderer is currently drawing a stereo pair. */
+    fun isStereo(): Boolean = stereo
+
+    // -- 360° panorama ---------------------------------------------------------
+
+    /** Start playing a 360° video as the environment. Safe from any thread. */
+    fun openPanorama(source: PanoramaLayer.Source) = panorama.open(source)
+
+    /** Stop playback and go back to the plain workspace. */
+    fun closePanorama() = panorama.close()
+
+    fun togglePanoramaPlayback() = panorama.togglePlayPause()
+
+    fun seekPanorama(deltaMs: Int) = panorama.seekBy(deltaMs)
+
+    /** Zoom the panorama; 1 is neutral, larger narrows the field of view. */
+    fun setPanoramaZoom(zoom: Float) = panorama.setZoom(zoom)
+
+    val panoramaZoom: Float get() = panorama.zoom
+
+    /** How a stereoscopic frame packs its eyes — see [NativeGlasses.PANO_MONO]. */
+    fun setPanoramaStereoLayout(layout: Int) = panorama.setStereoLayout(layout)
+
+    /**
+     * Whether an open panorama hides the workspace. On by default: a video is
+     * usually the thing you came for, not a wallpaper.
+     */
+    fun setPanoramaImmersive(immersive: Boolean) {
+        panoramaImmersive = immersive
+    }
+
+    val panoramaStatus: PanoramaLayer.Status get() = panorama.status
+
+    val panoramaSource: PanoramaLayer.Source? get() = panorama.source
+
+    /** Release the decoder as well as the GL objects. Call when the view goes away. */
+    fun shutdownPanorama() = panorama.shutdown()
+
+    /**
+     * Set the interpupillary distance in millimetres — the separation between the two eye
+     * cameras. Larger values exaggerate depth, smaller flatten it. Clamped to the range
+     * human eyes actually span. Safe to call from any thread.
+     */
+    fun setIpdMillimetres(mm: Float) {
+        halfIpdMetres = mm.coerceIn(MIN_IPD_MM, MAX_IPD_MM) / 2000f
+    }
+
+    /**
      * Apply the render band — a centred 16:9 viewport sized to the band fraction. 16:9 is the
      * comfortable screen shape and matches the desktop and app surfaces. GL thread only.
      */
     private fun applyBand() {
         bandDirty = false
         if (surfaceWidth == 0 || surfaceHeight == 0) return
+        // In stereo the frame carries two eyes next to each other, so the band is
+        // measured against one eye's width. Otherwise each half would hold a
+        // squashed copy of a full-width band.
+        val eyeWidth = if (stereo) surfaceWidth / 2 else surfaceWidth
         // Largest 16:9 rectangle that is `screenBand` of the display height and fits its width.
         var areaH = (surfaceHeight * screenBand).toInt()
         var areaW = areaH * 16 / 9
-        if (areaW > surfaceWidth) {
-            areaW = surfaceWidth
+        if (areaW > eyeWidth) {
+            areaW = eyeWidth
             areaH = areaW * 9 / 16
         }
         areaW = areaW.coerceAtLeast(1)
         areaH = areaH.coerceAtLeast(1)
-        GLES20.glViewport((surfaceWidth - areaW) / 2, (surfaceHeight - areaH) / 2, areaW, areaH)
+        bandW = areaW
+        bandH = areaH
 
         surfaceAspect = areaW.toFloat() / areaH.toFloat()
         Matrix.perspectiveM(projection, 0, FOV_Y_DEGREES, surfaceAspect, NEAR_PLANE, FAR_PLANE)
@@ -985,8 +1105,85 @@ class WorkspaceRenderer(
         if (surfaceWidth == 0 || surfaceHeight == 0) return
 
         buildView(viewMatrix)
-        Matrix.multiplyMM(viewProjection, 0, projection, 0, viewMatrix, 0)
+        Matrix.multiplyMM(centreViewProjection, 0, projection, 0, viewMatrix, 0)
 
+        // Once per frame regardless of how many eyes follow: state, then pixels.
+        updateInteractions()
+        panorama.beginFrame()
+
+        if (stereo) {
+            // Side-by-side. The glasses take a 3840x1080 frame and send its left
+            // half to the left eye and its right half to the right, each a full
+            // 1920x1080 — so the scene is drawn twice, into one half each.
+            drawEye(0)
+            drawEye(1)
+        } else {
+            drawEye(MONO)
+        }
+
+        runCapturePipeline()
+    }
+
+    /**
+     * Draws one eye's view. [eye] is 0 for left, 1 for right, or [MONO] for a
+     * single image covering the whole surface.
+     */
+    private fun drawEye(eye: Int) {
+        applyViewport(eye)
+        if (eye == MONO) {
+            System.arraycopy(centreViewProjection, 0, viewProjection, 0, 16)
+        } else {
+            // The camera is displaced by half the interpupillary distance. The
+            // projection stays symmetric per eye; a strictly correct stereo pair
+            // uses an asymmetric frustum, but at the four-metre distance this
+            // workspace lives at the difference is below what the panel resolves,
+            // and symmetric keeps the existing zoom and pan maths intact.
+            val shift = if (eye == 0) halfIpdMetres else -halfIpdMetres
+            Matrix.setIdentityM(eyeShift, 0)
+            // Camera-space translation, so it displaces along the viewing right
+            // axis whichever way the head is turned.
+            Matrix.translateM(eyeShift, 0, shift, 0f, 0f)
+            Matrix.multiplyMM(eyeView, 0, eyeShift, 0, viewMatrix, 0)
+            Matrix.multiplyMM(viewProjection, 0, projection, 0, eyeView, 0)
+        }
+
+        // The panorama is the environment: drawn first, without depth, so
+        // everything else lands on top of it. The head orientation handed over is
+        // the one buildView just used, so the video cannot shear against the
+        // windows in front of it.
+        panorama.draw(
+            eye = if (eye == MONO) 0 else eye,
+            headW = viewQ[0], headX = viewQ[1], headY = viewQ[2], headZ = viewQ[3],
+            aspect = surfaceAspect,
+        )
+        drawScene()
+    }
+
+    /**
+     * Sets the viewport for one eye, or for the whole surface when [eye] is -1.
+     *
+     * The band rectangle is computed by [applyBand] against one eye's width in
+     * stereo, so both halves get the same comfortable 16:9 area rather than a
+     * squashed one.
+     */
+    private fun applyViewport(eye: Int) {
+        val originX = when {
+            eye < 0 -> (surfaceWidth - bandW) / 2
+            else -> eye * (surfaceWidth / 2) + (surfaceWidth / 2 - bandW) / 2
+        }
+        GLES20.glViewport(originX, (surfaceHeight - bandH) / 2, bandW, bandH)
+    }
+
+    /** Everything the scene consists of, drawn with whatever [viewProjection] holds. */
+    private fun drawScene() {
+        // A panorama in immersive mode is the whole picture: the virtual screens
+        // and their windows would float in front of the video and occlude most of
+        // it. The cursor and the chrome below still draw, so playback stays
+        // controllable.
+        if (panoramaImmersive && panorama.isActive) {
+            drawChrome()
+            return
+        }
         GLES20.glUseProgram(screenProgram)
 
         // Slot desktops — one *independent* UxSpace environment per layout screen, drawn
@@ -1107,6 +1304,27 @@ class WorkspaceRenderer(
             }
         }
 
+        drawChrome()
+    }
+
+    /** The overlays that belong to the viewer rather than to the workspace. */
+    private fun drawChrome() {
+        drawToolbar()
+        drawRecordingIndicator()
+        if (WorkspaceController.legendVisible) drawLegend()
+        drawLayoutAnnouncement()
+        drawCursor()
+    }
+
+    /**
+     * Pointer, drag, click, scroll and pinch — everything that changes state
+     * rather than pixels.
+     *
+     * Runs once per frame, before the eyes are drawn. It has to be outside
+     * [drawScene]: in stereo that body runs twice, and a click or a pinch
+     * consumed twice fires twice.
+     */
+    private fun updateInteractions() {
         if (pendingLongPress) {
             pendingLongPress = false
             handleLongPress()
@@ -1151,15 +1369,14 @@ class WorkspaceRenderer(
             handlePinch(pendingPinch)
             pendingPinch = 1f
         }
-        drawToolbar()
-        drawRecordingIndicator()
-        if (WorkspaceController.legendVisible) drawLegend()
-        drawLayoutAnnouncement()
-        drawCursor()
+    }
 
-        // Capture pipeline: first consume any async readback issued on an earlier frame
-        // (no GPU stall — the data is long since ready), then issue a new readback if a
-        // snapshot was requested or a recording sample is due. One in flight at a time.
+    /**
+     * Snapshot and recording readback. Once per frame, after both eyes — the
+     * framebuffer only holds a finished frame at that point, and in stereo a
+     * per-eye readback would capture half a frame twice.
+     */
+    private fun runCapturePipeline() {
         consumeCaptureReadback()
         val interval = WorkspaceController.recordingFrameInterval.coerceAtLeast(1)
         val recordingDue = recording && (recordingFrameCounter % interval == 0)
@@ -2858,6 +3075,13 @@ class WorkspaceRenderer(
     private fun handlePinch(scale: Float) {
         if (scale == 1f) return
         if (!WorkspaceController.pinchEnabled) return
+        // With a video filling the view, a pinch means the video. Zooming a
+        // panorama narrows the field of view rather than scaling the projection —
+        // there is nothing to move closer to.
+        if (panoramaImmersive && panorama.isActive) {
+            panorama.pinchZoom(scale)
+            return
+        }
         when (viewMode) {
             ViewMode.FREE, ViewMode.PINNED -> applyCursorAnchoredZoom(scale)
         }
@@ -3339,7 +3563,7 @@ class WorkspaceRenderer(
 
     /** World (x, y) where the cursor ray meets the plane z = [planeZ]; null if it misses. */
     private fun cursorRayHit(planeZ: Float): FloatArray? {
-        if (!Matrix.invertM(invViewProjection, 0, viewProjection, 0)) return null
+        if (!Matrix.invertM(invViewProjection, 0, centreViewProjection, 0)) return null
         val near = unproject(cursorX, cursorY, -1f) ?: return null
         val far = unproject(cursorX, cursorY, 1f) ?: return null
         val dirZ = far[2] - near[2]
@@ -3377,7 +3601,7 @@ class WorkspaceRenderer(
             }
             return result
         }
-        if (!Matrix.invertM(invViewProjection, 0, viewProjection, 0)) return null
+        if (!Matrix.invertM(invViewProjection, 0, centreViewProjection, 0)) return null
         val near = unproject(cursorX, cursorY, -1f) ?: return null
         val far = unproject(cursorX, cursorY, 1f) ?: return null
         val dx = far[0] - near[0]
@@ -3426,7 +3650,7 @@ class WorkspaceRenderer(
         screen: Screen,
         cx: Float, cy: Float, cz: Float,
     ): FloatArray? {
-        if (!Matrix.invertM(invViewProjection, 0, viewProjection, 0)) return null
+        if (!Matrix.invertM(invViewProjection, 0, centreViewProjection, 0)) return null
         val near = unproject(cursorX, cursorY, -1f) ?: return null
         val far = unproject(cursorX, cursorY, 1f) ?: return null
         val ox = near[0]; val oy = near[1]; val oz = near[2]
@@ -3665,6 +3889,7 @@ class WorkspaceRenderer(
         if (viewMode == ViewMode.PINNED) {
             // Pinned: the scene is locked to the viewport — it follows the head.
             Matrix.setIdentityM(out, 0)
+            viewQ[0] = 1f; viewQ[1] = 0f; viewQ[2] = 0f; viewQ[3] = 0f
             return
         }
         // Compose head pose with the recenter anchor: effective = head * anchor. The view
@@ -3673,6 +3898,9 @@ class WorkspaceRenderer(
         val ex = headW * anchorX + headX * anchorW + headY * anchorZ - headZ * anchorY
         val ey = headW * anchorY - headX * anchorZ + headY * anchorW + headZ * anchorX
         val ez = headW * anchorZ + headX * anchorY - headY * anchorX + headZ * anchorW
+        // The panorama is drawn from the same orientation, so the video cannot
+        // drift against the windows in front of it.
+        viewQ[0] = ew; viewQ[1] = ex; viewQ[2] = ey; viewQ[3] = ez
         val w = ew
         val x = -ex
         val y = -ey
@@ -3755,6 +3983,16 @@ class WorkspaceRenderer(
 
         /** Hard upper bound on the render band — beyond 1.0 the scene crops top/bottom. */
         const val MAX_SCREEN_BAND = 2.5f
+
+        /** [drawEye] argument for a single image covering the whole surface. */
+        const val MONO = -1
+
+        /** Adult median interpupillary distance; the default eye separation in stereo. */
+        const val DEFAULT_IPD_METRES = 0.063f
+
+        /** Adult IPD spans roughly 52–78 mm; outside that the pair stops fusing. */
+        const val MIN_IPD_MM = 52f
+        const val MAX_IPD_MM = 78f
 
         /** Pinch zoom clamps the projection scale into this range — 80% to 300%. */
         const val WORKSPACE_ZOOM_MIN = 0.8f

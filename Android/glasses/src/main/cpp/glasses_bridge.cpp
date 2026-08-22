@@ -49,6 +49,18 @@ int xr_volume(XrTracker *t);
 int xr_display_mode(XrTracker *t);
 int xr_firmware(XrTracker *t, unsigned char *out, size_t cap);
 int xr_diag(XrTracker *t, long long *out);
+int xr_set_display_mode(XrTracker *t, unsigned char mode);
+
+// Panorama geometry and camera maths, from the crate's `render` feature.
+unsigned int xr_pano_vertex_count(unsigned int rings, unsigned int sectors);
+unsigned int xr_pano_index_count(unsigned int rings, unsigned int sectors);
+int xr_pano_mesh(unsigned int rings, unsigned int sectors, float radius, float *out,
+                 size_t cap_floats);
+int xr_pano_indices(unsigned int rings, unsigned int sectors, unsigned short *out, size_t cap);
+int xr_pano_uv(unsigned int layout, int eye, float *out);
+int xr_pano_mvp(float w, float x, float y, float z, float fov_y_deg, float aspect,
+                float *out);
+float xr_pano_fov_for_zoom(float zoom);
 
 } // extern "C"
 
@@ -162,8 +174,26 @@ JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_openImu(JNIEnv *, 
     }
     unsigned char fw[64] = {0};
     xr_firmware(t, fw, sizeof(fw));
-    BRIDGE_LOG(ANDROID_LOG_INFO, "openImu: tracker up, firmware='%s' brightness=%d",
-               reinterpret_cast<const char *>(fw), xr_brightness(t));
+    const int mode = xr_display_mode(t);
+    BRIDGE_LOG(ANDROID_LOG_INFO,
+               "openImu: tracker up, firmware='%s' brightness=%d displayMode=0x%02X",
+               reinterpret_cast<const char *>(fw), xr_brightness(t), mode);
+
+    // The panel can end up in a mode the host cannot use — pressing the physical
+    // 2D/3D button cycles through the low-resolution EDID entries as well, and
+    // Android then settles on 640x480 with no way back from its side. Nudge it
+    // home. Known-good modes are left alone, including the 3D ones.
+    switch (mode) {
+        case 0x31: case 0x32: case 0x33: case 0x34: case 0x35:
+        case 0x41: case 0x42: case 0x43: case 0x44: case 0x45:
+            break;
+        default:
+            BRIDGE_LOG(ANDROID_LOG_WARN,
+                       "display mode 0x%02X is not one this host can drive — "
+                       "restoring 1920x1080", mode);
+            xr_set_display_mode(t, 0x31);
+            break;
+    }
     g.tracker.store(t, std::memory_order_release);
     return 0;
 }
@@ -345,6 +375,18 @@ Java_com_uxspace_glasses_NativeGlasses_getXrStateInto(JNIEnv *env, jobject, jflo
     return 13;
 }
 
+/// Switches the panel: 0x31 = 1920x1080 2D, 0x32 = 3840x1080 side-by-side 3D.
+/// The video link renegotiates, so the display drops out briefly.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_setDisplayMode(JNIEnv *, jobject, jint mode) {
+    XrTracker *t = g.tracker.load(std::memory_order_acquire);
+    if (t == nullptr) {
+        return -1;
+    }
+    BRIDGE_LOG(ANDROID_LOG_INFO, "setDisplayMode(0x%02X)", mode);
+    return xr_set_display_mode(t, static_cast<unsigned char>(mode));
+}
+
 JNIEXPORT void JNICALL
 Java_com_uxspace_glasses_NativeGlasses_setLookaheadMs(JNIEnv *, jobject, jfloat ms) {
     XrTracker *t = g.tracker.load(std::memory_order_acquire);
@@ -359,6 +401,110 @@ Java_com_uxspace_glasses_NativeGlasses_setPointerDistance(JNIEnv *, jobject, jfl
     if (t != nullptr) {
         xr_set_distance(t, d);
     }
+}
+
+// ---- Panorama ---------------------------------------------------------------
+//
+// Every one of these writes into a direct java.nio buffer. GetDirectBufferAddress
+// hands back the same memory the GL driver will read, so the mesh goes from Rust
+// to glBufferData without a copy and the per-frame matrix costs one JNI call and
+// sixteen stores. Passing a jfloatArray instead would add a copy in each
+// direction, per frame, for the matrix.
+
+/// Writes an inside-out sphere as interleaved [x, y, z, u, v] into a direct
+/// FloatBuffer. Returns the vertex count, or -1 if the buffer is too small.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoMesh(
+        JNIEnv *env, jobject, jint rings, jint sectors, jfloat radius, jobject out) {
+    if (out == nullptr) {
+        return -1;
+    }
+    auto *ptr = static_cast<float *>(env->GetDirectBufferAddress(out));
+    const jlong cap = env->GetDirectBufferCapacity(out);
+    if (ptr == nullptr || cap <= 0) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "panoMesh: buffer is not direct");
+        return -1;
+    }
+    return xr_pano_mesh(static_cast<unsigned int>(rings), static_cast<unsigned int>(sectors),
+                        radius, ptr, static_cast<size_t>(cap) / sizeof(float));
+}
+
+/// Writes the matching triangle indices into a direct ShortBuffer. Returns the
+/// index count, or -1.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoIndices(
+        JNIEnv *env, jobject, jint rings, jint sectors, jobject out) {
+    if (out == nullptr) {
+        return -1;
+    }
+    auto *ptr = static_cast<unsigned short *>(env->GetDirectBufferAddress(out));
+    const jlong cap = env->GetDirectBufferCapacity(out);
+    if (ptr == nullptr || cap <= 0) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "panoIndices: buffer is not direct");
+        return -1;
+    }
+    return xr_pano_indices(static_cast<unsigned int>(rings), static_cast<unsigned int>(sectors),
+                           ptr, static_cast<size_t>(cap) / sizeof(unsigned short));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoVertexCount(JNIEnv *, jobject, jint rings,
+                                                       jint sectors) {
+    return static_cast<jint>(
+            xr_pano_vertex_count(static_cast<unsigned int>(rings),
+                                 static_cast<unsigned int>(sectors)));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoIndexCount(JNIEnv *, jobject, jint rings,
+                                                      jint sectors) {
+    return static_cast<jint>(
+            xr_pano_index_count(static_cast<unsigned int>(rings),
+                                static_cast<unsigned int>(sectors)));
+}
+
+/// Writes [u_scale, u_offset, v_scale, v_offset] for one eye's half of a stereo
+/// frame. `layout`: 0 mono, 1 over-under, 2 side-by-side. `eye`: 0 left, 1 right.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoUvWindow(
+        JNIEnv *env, jobject, jint layout, jint eye, jfloatArray out) {
+    if (out == nullptr || env->GetArrayLength(out) < 4) {
+        return -1;
+    }
+    float w[4];
+    if (xr_pano_uv(static_cast<unsigned int>(layout), eye, w) != 0) {
+        return -1;
+    }
+    env->SetFloatArrayRegion(out, 0, 4, w);
+    return 0;
+}
+
+/// Writes the panorama view-projection into a direct FloatBuffer, ready for
+/// glUniformMatrix4fv. Both eyes share the matrix — stereo 360 depth lives in
+/// the texture, not in a camera offset.
+///
+/// The head orientation is passed in rather than read back from the tracker, so
+/// the panorama and everything drawn over it come from the same sample.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoViewProjection(
+        JNIEnv *env, jobject, jfloat w, jfloat x, jfloat y, jfloat z, jfloat fovYDegrees,
+        jfloat aspect, jobject out) {
+    if (out == nullptr) {
+        return -1;
+    }
+    auto *ptr = static_cast<float *>(env->GetDirectBufferAddress(out));
+    const jlong cap = env->GetDirectBufferCapacity(out);
+    if (ptr == nullptr || cap < static_cast<jlong>(16 * sizeof(float))) {
+        return -1;
+    }
+    return xr_pano_mvp(w, x, y, z, fovYDegrees, aspect, ptr);
+}
+
+/// The vertical field of view a zoom factor corresponds to. Pure maths, no
+/// device needed.
+JNIEXPORT jfloat JNICALL
+Java_com_uxspace_glasses_NativeGlasses_panoFovForZoom(JNIEnv *, jobject, jfloat zoom) {
+    return xr_pano_fov_for_zoom(zoom);
 }
 
 } // extern "C"

@@ -30,6 +30,28 @@ identifier, and the proprietary VITURE SDK:
 Android is the canonical reference for the shared layering; the Windows side mirrors
 its module contracts. See each project's `docs/ARCHITECTURE.md`.
 
+## 360° video
+
+The Android side plays equirectangular 360° video as the environment around you — with
+head tracking, pinch to zoom, and stereoscopic 3D where the footage carries it. Hand a
+video to UxSpace from any file manager ("Open with"), or pick one in the settings panel
+under **360° & 3D**.
+
+Zooming a panorama narrows the field of view rather than moving the camera; there is
+nothing to move towards, because the image is at infinity.
+
+Stereoscopic 360° files carry both eyes in one frame, usually stacked. UxSpace guesses
+the packing from the file name and the frame's shape and lets you correct it — the
+convention is recorded in an `st3d` box that Android's media APIs do not expose. A sender
+that knows can declare it in the `com.uxspace.extra.PANORAMA_LAYOUT` intent extra.
+
+Turning on **Side-by-side 3D** renders a separate image per eye and switches the glasses
+into their side-by-side display mode, where each half of a 3840×1080 frame reaches one
+eye at a full 1920×1080. That applies to the workspace as well as to video.
+
+The geometry and the per-frame camera come from the Rust driver — see the
+[`render` feature](https://github.com/elasticjava/viture-v2#the-render-feature).
+
 ## Repository layout
 
 ```

@@ -109,5 +109,91 @@ object NativeGlasses {
     /** Virtual screen distance; larger means a less sensitive pointer. */
     external fun setPointerDistance(distance: Float)
 
+    /**
+     * Switches the panel. `0x31` is 1920×1080 2D; `0x32` is 3840×1080 side-by-side
+     * 3D, where the glasses send the left half of the frame to the left eye and
+     * the right half to the right, each a full 1920×1080.
+     *
+     * The video link renegotiates, so the display drops out for a moment and the
+     * host may pick a different mode when it returns.
+     */
+    external fun setDisplayMode(mode: Int): Int
+
+    // 360° panorama ----------------------------------------------------------
+    //
+    // Geometry and camera maths for equirectangular playback, computed in the
+    // driver. The mesh and the matrices go through direct java.nio buffers, so
+    // nothing is copied between here and the GL driver — see PanoramaLayer.
+
+    /** Vertices [panoMesh] will write for this tessellation. */
+    external fun panoVertexCount(rings: Int, sectors: Int): Int
+
+    /** Indices [panoIndices] will write for this tessellation. */
+    external fun panoIndexCount(rings: Int, sectors: Int): Int
+
+    /**
+     * Writes an inside-out UV sphere into [out] as interleaved
+     * `[x, y, z, u, v]`, ready for `glBufferData`. Returns the vertex count, or
+     * -1 if [out] is not direct or is too small.
+     *
+     * The sphere is wound counter-clockwise as seen from its centre, so back-face
+     * culling can stay enabled while the panorama is drawn.
+     */
+    external fun panoMesh(rings: Int, sectors: Int, radius: Float, out: java.nio.Buffer): Int
+
+    /** Triangle indices for the same tessellation. Returns the count, or -1. */
+    external fun panoIndices(rings: Int, sectors: Int, out: java.nio.Buffer): Int
+
+    /**
+     * Writes `[uScale, uOffset, vScale, vOffset]` — the half of a stereo frame
+     * one eye samples. [layout] is [PANO_MONO], [PANO_OVER_UNDER] or
+     * [PANO_SIDE_BY_SIDE]; [eye] is 0 for left, 1 for right. Mono yields the
+     * identity, so one shader serves both cases.
+     */
+    external fun panoUvWindow(layout: Int, eye: Int, out: FloatArray): Int
+
+    /**
+     * Writes the panorama view-projection for head orientation `[w, x, y, z]`
+     * into [out], column-major, ready for `glUniformMatrix4fv`. Returns 0 on
+     * success.
+     *
+     * [out] must be a direct `ByteBuffer` of at least 64 bytes, not a typed view
+     * of one: JNI reports a buffer's capacity in elements, so a `FloatBuffer`
+     * looks four times too small to the capacity check on the other side.
+     *
+     * Both eyes share this matrix. Stereo 360° depth is encoded in the two images
+     * of the frame; displacing the camera inside the sphere would add parallax
+     * against geometry that is not really there and fight the footage.
+     *
+     * The orientation is passed in rather than read back from the tracker, so
+     * that the panorama and everything drawn over it come from one sample: two
+     * reads a frame apart shear the video against the windows in front of it.
+     */
+    external fun panoViewProjection(
+        w: Float,
+        x: Float,
+        y: Float,
+        z: Float,
+        fovYDegrees: Float,
+        aspect: Float,
+        out: java.nio.Buffer,
+    ): Int
+
+    /**
+     * The vertical field of view, in degrees, for a zoom factor. Zooming a
+     * panorama narrows the view angle rather than moving the camera, since the
+     * image is at infinity.
+     */
+    external fun panoFovForZoom(zoom: Float): Float
+
     const val DEVICE_TYPE_CARINA: Int = 2
+
+    /** One image for both eyes. */
+    const val PANO_MONO: Int = 0
+
+    /** Left eye in the top half of the frame, right eye in the bottom. */
+    const val PANO_OVER_UNDER: Int = 1
+
+    /** Left eye in the left half of the frame, right eye in the right. */
+    const val PANO_SIDE_BY_SIDE: Int = 2
 }

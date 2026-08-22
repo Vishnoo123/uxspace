@@ -50,6 +50,15 @@ import com.uxspace.spatial.WorkspaceRenderer
  *    layout, screen size, keyboard) over the trackpad. The phone shows no app list — the
  *    glasses do, and the phone drives them.
  */
+/**
+ * Intent extra declaring how a 360° video packs its eyes, for senders that know:
+ * 0 monoscopic, 1 over-under, 2 side-by-side.
+ *
+ * Android surfaces neither the `st3d` nor the `sv3d` box through its media APIs,
+ * so without this UxSpace has only the file name and the frame shape to go on.
+ */
+const val EXTRA_PANORAMA_LAYOUT = "com.uxspace.extra.PANORAMA_LAYOUT"
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -229,6 +238,15 @@ class MainActivity : ComponentActivity() {
     private val requestMicrophonePermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { /* ignored — launched apps will see the system prompt themselves if denied */ }
+
+    /**
+     * Result-launcher for the video-library permission, which the 360° player needs to
+     * list the phone's own files. Denying it leaves the built-in demo clips, so the
+     * result is not acted on.
+     */
+    private val requestVideoPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* ignored — the demo clips play without it */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -445,7 +463,9 @@ class MainActivity : ComponentActivity() {
         refreshKeyboardPresence()
         requestNotificationPermissionIfNeeded()
         requestMicrophonePermissionIfNeeded()
+        requestVideoPermissionIfNeeded()
         renderStatus()
+        playIfPanorama(intent)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -464,6 +484,42 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * Plays a video handed to UxSpace by another app on the 360° sphere.
+     *
+     * The frame packing is guessed from the file — see
+     * [com.uxspace.spatial.PanoramaCatalogue.detectLayout] — unless the sender
+     * declares it in [EXTRA_PANORAMA_LAYOUT]. Either can be corrected from the
+     * settings panel afterwards.
+     *
+     * If the workspace is not up yet the request is still made: the layer holds it
+     * until the renderer has a surface for the decoder to write into.
+     */
+    private fun playIfPanorama(intent: Intent) {
+        if (intent.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        val guessed = com.uxspace.spatial.PanoramaCatalogue.sourceFor(this, uri)
+        // A sender that knows how the frame is packed can say so, which beats
+        // guessing from the file name — nothing in Android's media APIs exposes
+        // the `st3d` box the packing is actually recorded in.
+        val declared = intent.getIntExtra(EXTRA_PANORAMA_LAYOUT, -1)
+        val source = if (declared in 0..2) guessed.copy(layout = declared) else guessed
+        Log.i(
+            "UxSpace/Main",
+            "playing ${source.label} as ${
+                com.uxspace.spatial.PanoramaCatalogue.layoutLabel(source.layout)
+            } 360°",
+        )
+        WorkspaceController.openPanorama(source)
+    }
+
+    private fun requestVideoPermissionIfNeeded() {
+        val perm = com.uxspace.spatial.PanoramaCatalogue.readPermission
+        if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+            requestVideoPermission.launch(perm)
+        }
+    }
+
+    /**
      * Delivered when the glasses are connected while UxSpace is already running. Receiving the
      * attach intent also grants USB access; [syncGlasses] then shows the workspace if it is
      * not already up. It must NOT tear down a running workspace first — doing so spun up a
@@ -473,6 +529,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        playIfPanorama(intent)
         if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
             val dev = intent.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)
             Log.i(

@@ -4,6 +4,8 @@ import android.app.Presentation
 import android.content.Context
 import android.view.Display
 import android.view.Surface
+import android.util.Log
+import com.uxspace.glasses.NativeGlasses
 import kotlin.math.abs
 
 /**
@@ -15,6 +17,8 @@ import kotlin.math.abs
  * desktop UI or on Shizuku.
  */
 object WorkspaceController {
+
+    private const val TAG = "UxSpace/Controller"
 
     @Volatile
     private var renderer: WorkspaceRenderer? = null
@@ -762,6 +766,113 @@ object WorkspaceController {
     fun resetWorkspaceZoom() {
         renderer?.setWorkspaceZoom(1.0f)
     }
+
+    // region 360° panorama
+
+    /**
+     * Start playing a 360° video as the environment. In immersive mode — the
+     * default — it replaces the virtual screens rather than sitting behind them.
+     */
+    fun openPanorama(source: PanoramaLayer.Source) {
+        panoramaListeners.forEach { it() }
+        renderer?.openPanorama(source)
+    }
+
+    /** Stop playback and return to the workspace. */
+    fun closePanorama() {
+        renderer?.closePanorama()
+        panoramaListeners.forEach { it() }
+    }
+
+    fun togglePanoramaPlayback() {
+        renderer?.togglePanoramaPlayback()
+        panoramaListeners.forEach { it() }
+    }
+
+    /** Jump forwards or backwards within the video. */
+    fun seekPanorama(deltaMs: Int) {
+        renderer?.seekPanorama(deltaMs)
+    }
+
+    /** 1 is neutral; larger magnifies by narrowing the field of view. */
+    fun setPanoramaZoom(zoom: Float) {
+        panoramaZoomState = zoom
+        renderer?.setPanoramaZoom(zoom)
+    }
+
+    /** Read back from the layer so a pinch and the settings slider agree. */
+    val panoramaZoom: Float get() = renderer?.panoramaZoom ?: panoramaZoomState
+
+    /** Override how the frame packs its eyes, when the automatic guess is wrong. */
+    fun setPanoramaStereoLayout(layout: Int) {
+        renderer?.setPanoramaStereoLayout(layout)
+    }
+
+    /** Whether a playing panorama hides the workspace. On by default. */
+    fun setPanoramaImmersive(immersive: Boolean) {
+        panoramaImmersiveState = immersive
+        renderer?.setPanoramaImmersive(immersive)
+    }
+
+    val isPanoramaImmersive: Boolean get() = panoramaImmersiveState
+
+    val panoramaStatus: PanoramaLayer.Status
+        get() = renderer?.panoramaStatus ?: PanoramaLayer.Status.IDLE
+
+    val panoramaSource: PanoramaLayer.Source? get() = renderer?.panoramaSource
+
+    /**
+     * Render a stereo pair and put the glasses into a side-by-side display mode
+     * so each half reaches one eye.
+     *
+     * The two have to move together: a stereo frame on a 2D panel shows two
+     * half-width copies of the workspace, and a mono frame on a 3D panel shows
+     * the left half of it to both eyes. Switching the panel renegotiates the
+     * video link, so the display blanks for a moment either way.
+     */
+    fun setStereo(enabled: Boolean) {
+        stereoState = enabled
+        renderer?.setStereo(enabled)
+        val mode = if (enabled) DISPLAY_MODE_SBS_3D else DISPLAY_MODE_2D
+        runCatching { NativeGlasses.setDisplayMode(mode) }
+            .onFailure { Log.w(TAG, "could not switch the panel to 0x%02X".format(mode), it) }
+        stereoListeners.forEach { it() }
+    }
+
+    val isStereo: Boolean get() = stereoState
+
+    /** Separation between the eye cameras, in millimetres. */
+    fun setIpdMillimetres(mm: Float) {
+        ipdMillimetresState = mm
+        renderer?.setIpdMillimetres(mm)
+    }
+
+    val ipdMillimetres: Float get() = ipdMillimetresState
+
+    @Volatile private var panoramaZoomState = 1f
+    @Volatile private var panoramaImmersiveState = true
+    @Volatile private var stereoState = false
+    @Volatile private var ipdMillimetresState = 63f
+
+    private val panoramaListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    private val stereoListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /** Fires whenever playback starts, stops or is paused. */
+    fun addPanoramaListener(listener: () -> Unit) { panoramaListeners += listener }
+
+    fun removePanoramaListener(listener: () -> Unit) { panoramaListeners -= listener }
+
+    fun addStereoListener(listener: () -> Unit) { stereoListeners += listener }
+
+    fun removeStereoListener(listener: () -> Unit) { stereoListeners -= listener }
+
+    /** 1920×1080, one image for both eyes. */
+    const val DISPLAY_MODE_2D = 0x31
+
+    /** 3840×1080, split down the middle — the left half to the left eye. */
+    const val DISPLAY_MODE_SBS_3D = 0x32
+
+    // endregion
 
     @Volatile
     private var audioOpenState = false

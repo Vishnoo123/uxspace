@@ -98,6 +98,9 @@ class WorkspacePresentation(
                 view.workspaceRenderer.closeAllWindows()
                 view.workspaceRenderer.releaseAll()
             }
+            // Outside queueEvent: the decoder is not a GL resource, and the GL
+            // thread is about to stop.
+            view.workspaceRenderer.shutdownPanorama()
             view.onPause()
         }
         surfaceView = null

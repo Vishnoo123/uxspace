@@ -94,7 +94,10 @@ val buildRustDriver = tasks.register<Exec>("buildRustDriver") {
     outputs.file(rustArtifact)
 
     environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", ndkLinker.absolutePath)
-    commandLine(cargoBin, "build", "--release", "--target", rustTarget)
+    // The render feature adds the panorama geometry and camera maths the 360°
+    // player needs. It is off by default so the crate's command-line tools stay
+    // dependency-free; the app wants it.
+    commandLine(cargoBin, "build", "--release", "--target", rustTarget, "--features", "render")
 }
 
 val installRustDriver = tasks.register<Copy>("installRustDriver") {

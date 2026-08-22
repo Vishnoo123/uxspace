@@ -120,6 +120,68 @@ enum class Layout(
         zoomBaseScale = 1.76f,
         defaultMainScreen = 1,
     ),
+
+    /**
+     * Six screens on a ring around the viewer, 60° apart — a full 360° surround.
+     *
+     * Same construction the surround layouts already use, carried the whole way round:
+     * every screen sits on the `SCREEN_DISTANCE` arc at `x = R·sin θ`, `z = −R·cos θ`,
+     * yawed by `−θ` so it faces the middle. Screens behind you are simply the ones past
+     * ±90°; nothing about the geometry is special there.
+     *
+     * Only the front screen carries the taskbar — six of them would be noise, and the
+     * front one is where you look when you reach for it.
+     *
+     * Cost is real and worth stating: six screens means six VirtualDisplays, each with
+     * its own UI and its own texture latched per frame. At any moment one or two are in
+     * view, so this layout wants frustum culling to pay for itself. Until that lands,
+     * expect it to draw more than the flat layouts.
+     */
+    DOME_SIX(
+        "Dome 360°",
+        listOf(
+            Screen(
+                1920, 1080,
+                centerXFraction = 0.000f, widthFraction = 0.50f,
+                yawDeg = 0.0f, centerZOffset = 0.000f,
+                showTaskbar = true,
+            ),
+            Screen(
+                1920, 1080,
+                centerXFraction = 0.936f, widthFraction = 0.50f,
+                yawDeg = -60.0f, centerZOffset = 2.000f,
+                showTaskbar = false,
+            ),
+            Screen(
+                1920, 1080,
+                centerXFraction = 0.936f, widthFraction = 0.50f,
+                yawDeg = -120.0f, centerZOffset = 6.000f,
+                showTaskbar = false,
+            ),
+            Screen(
+                1920, 1080,
+                centerXFraction = 0.000f, widthFraction = 0.50f,
+                yawDeg = -180.0f, centerZOffset = 8.000f,
+                showTaskbar = false,
+            ),
+            Screen(
+                1920, 1080,
+                centerXFraction = -0.936f, widthFraction = 0.50f,
+                yawDeg = 120.0f, centerZOffset = 6.000f,
+                showTaskbar = false,
+            ),
+            Screen(
+                1920, 1080,
+                centerXFraction = -0.936f, widthFraction = 0.50f,
+                yawDeg = 60.0f, centerZOffset = 2.000f,
+                showTaskbar = false,
+            ),
+        ),
+        // Each screen is the same world size as a Two SBS panel, so keep its zoom
+        // compensation: the perceived size at a given displayed % stays comparable.
+        zoomBaseScale = 1.83f,
+        defaultMainScreen = 0,
+    ),
 }
 
 /**

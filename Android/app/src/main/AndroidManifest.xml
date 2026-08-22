@@ -23,6 +23,22 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!--
+      The 360° player streams remote clips (the built-in demos) as well as playing local
+      files, and libadb reaches the phone's own adb daemon over a socket.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!--
+      Lists the phone's videos so a 360° file can be picked from the settings panel.
+      READ_MEDIA_VIDEO is the Android 13+ replacement for the storage-wide permission,
+      which is still needed below that.
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!--
       WorkspaceService is a foreground service tied to the glasses USB session — it lets
       UxSpace keep the workspace + launched apps alive while the phone screen is off, and
       its onDestroy is the cleanup anchor that force-stops launched apps when the glasses
@@ -64,6 +80,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+              "Open with UxSpace" for a video, from a file manager, a gallery or a share
+              sheet: the file is played on the 360° sphere rather than on a flat window.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+
             <!--
               Connecting the VITURE glasses launches UxSpace and, by virtue of receiving this
               intent, grants it USB access to the glasses — so head tracking can read the IMU

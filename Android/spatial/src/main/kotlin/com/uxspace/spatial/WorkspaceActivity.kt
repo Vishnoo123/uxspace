@@ -9,6 +9,7 @@ import android.view.Display
 import android.view.WindowManager
 import com.uxspace.glasses.GlassesUsb
 import com.uxspace.glasses.HeadTracking
+import com.uxspace.glasses.NativeGlasses
 
 /**
  * Hosts the workspace on the VITURE glasses, as an activity living on the
@@ -44,6 +45,13 @@ class WorkspaceActivity : Activity() {
         /** What one eye of the panel is. */
         private const val PANEL_ASPECT = 16f / 9f
         private const val PANEL_HEIGHT = 1080
+
+        /**
+         * Poses per second, counted on the hardware rather than taken from what
+         * it is asked for — it is configured for 120 and delivers this. See
+         * `fixtures/measured_device.json` in the driver.
+         */
+        private const val MEASURED_POSE_RATE_HZ = 118.9f
 
         /**
          * The workspace, while one is running.
@@ -262,10 +270,60 @@ class WorkspaceActivity : Activity() {
      */
     fun onDisplayChanged() {
         choosePreferredMode()
+        // A mode change moves the presentation deadline with it.
+        matchPredictionToDisplay()
+    }
+
+    /**
+     * Tells the tracker how far ahead to predict, from what this display says
+     * about its own timing.
+     *
+     * A pose is old before it is ever drawn, and the age is not a mystery — it
+     * is a sum of things the system will state if asked. A sample is up to one
+     * pose interval stale when the renderer picks it up, half of that on
+     * average, and the device delivers 118.9 of them a second. Android then
+     * wants [Display.getPresentationDeadlineNanos] between a frame being
+     * submitted and its photons, and reports the offset from vsync at which an
+     * app is woken to start drawing.
+     *
+     * Add those and the pose being drawn describes where the head *was*, by
+     * something like a sixtieth of a second. At an unhurried forty-five degrees
+     * a second that is most of a degree; at the speed of a real glance it is
+     * several, and it is felt as the world lagging behind the head — the exact
+     * complaint that starts every conversation about XR latency.
+     *
+     * Predicting forward by that amount is the standard answer and it was
+     * already implemented and switched off: the lookahead defaulted to zero and
+     * nothing ever set it, so the extrapolation ran and multiplied by nought.
+     *
+     * Derived rather than chosen, because the numbers differ per display and
+     * per mode. Clamped in the driver to a tenth of a second, and deliberately
+     * not padded: over-predicting is worse than under-predicting, since it
+     * shows up as the world springing back when the head stops.
+     */
+    private fun matchPredictionToDisplay() {
+        val display = hostDisplay
+        val poseIntervalMs = 1000f / MEASURED_POSE_RATE_HZ
+        val deadlineMs = display.presentationDeadlineNanos / 1_000_000f
+        val vsyncOffsetMs = display.appVsyncOffsetNanos / 1_000_000f
+        // Half a pose interval is the average staleness of the sample the
+        // renderer picked up; the rest is the road from submission to photons.
+        val lookaheadMs = poseIntervalMs / 2f + (deadlineMs - vsyncOffsetMs).coerceAtLeast(0f)
+        android.util.Log.i(
+            TAG,
+            "predicting %.1f ms ahead (pose %.1f, deadline %.1f, vsync offset %.1f)".format(
+                lookaheadMs, poseIntervalMs, deadlineMs, vsyncOffsetMs,
+            ),
+        )
+        NativeGlasses.setLookaheadMs(lookaheadMs)
     }
 
     override fun onStart() {
         super.onStart()
+        // The display's timing is known once there is a window on it, and it
+        // changes when the panel does — so this is asked again on every start
+        // and on every display change rather than once.
+        matchPredictionToDisplay()
         // Choosing a mode needs only the display's own list and the helper, not
         // the glasses' USB session — so it happens as soon as there is a window,
         // rather than waiting for poses. Idempotent: it returns at once when the

@@ -224,6 +224,43 @@ object NativeGlasses {
      */
     external fun panoFovForZoom(zoom: Float): Float
 
+    // Mesh projections --------------------------------------------------------
+    //
+    // Fisheye rigs ship the mapping itself rather than an equirectangular frame:
+    // a triangle mesh whose vertices carry both a direction and the texture
+    // coordinate belonging there. Played back from that mesh the projection is
+    // exact, because the file states it instead of the player assuming a lens.
+    //
+    // The handle lives from [meshParse] to [meshFree], which bracket one upload.
+
+    /**
+     * Parses a `proj` box — `Format.projectionData` from ExoPlayer. Returns a
+     * handle, or 0 when the box carries no mesh this can read.
+     */
+    external fun meshParse(projectionData: ByteArray): Long
+
+    /** 1 when both eyes share a mesh, 2 when the file gives each its own. */
+    external fun meshCount(handle: Long): Int
+
+    /** How many drawable runs one mesh has. */
+    external fun meshSubmeshCount(handle: Long, mesh: Int): Int
+
+    /**
+     * Writes `[drawMode, vertexCount, textureId]` into [out]. `drawMode` is
+     * 0 triangles, 1 strip, 2 fan. Returns 0 on success.
+     */
+    external fun meshSubmeshInfo(handle: Long, mesh: Int, submesh: Int, out: IntArray): Int
+
+    /**
+     * Copies one sub-mesh into [out] as interleaved `[x, y, z, u, v]` — the same
+     * layout the sphere uses, so one attribute setup serves both. Returns the
+     * vertex count, or -1 if [out] is not direct or is too small.
+     */
+    external fun meshCopy(handle: Long, mesh: Int, submesh: Int, out: java.nio.Buffer): Int
+
+    /** Releases a handle from [meshParse]. */
+    external fun meshFree(handle: Long)
+
     const val DEVICE_TYPE_CARINA: Int = 2
 
     /** One image for both eyes. */

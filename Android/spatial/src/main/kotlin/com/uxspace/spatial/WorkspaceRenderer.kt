@@ -1092,6 +1092,9 @@ class WorkspaceRenderer(
 
     val panoramaProjection: Int get() = panorama.currentProjection
 
+    /** Whether the file supplied its own projection mesh. */
+    val panoramaUsesFileMesh: Boolean get() = panorama.usingFileMesh
+
     /** Whether the packing was chosen, read from the file, or guessed. */
     val panoramaStereoLayoutOrigin: String get() = panorama.stereoLayoutOrigin
 

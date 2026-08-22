@@ -998,7 +998,13 @@ class SettingsView(context: Context) : LinearLayout(context) {
                 append(" · ")
                 append(WorkspaceController.panoramaStatus.name.lowercase())
                 append(" · ")
-                append(PanoramaCatalogue.projectionLabel(WorkspaceController.panoramaProjection))
+                append(
+                    if (WorkspaceController.panoramaUsesFileMesh) {
+                        "mesh from file"
+                    } else {
+                        PanoramaCatalogue.projectionLabel(WorkspaceController.panoramaProjection)
+                    },
+                )
                 append(" ")
                 append(PanoramaCatalogue.layoutLabel(WorkspaceController.panoramaStereoLayout))
                 append(" (")

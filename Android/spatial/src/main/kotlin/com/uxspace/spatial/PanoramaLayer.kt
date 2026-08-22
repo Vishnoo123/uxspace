@@ -143,9 +143,32 @@ class PanoramaLayer(private val context: Context) {
     /**
      * How much of the sphere the footage covers. Changing it rebuilds the mesh,
      * which happens on the GL thread at the top of the next frame.
+     *
+     * Ignored while a file's own mesh is in use — that mesh defines the coverage
+     * itself, and more exactly than either of these can.
      */
     @Volatile private var projection = NativeGlasses.PANO_EQUIRECT_360
     @Volatile private var meshDirty = false
+
+    /**
+     * A parsed mesh projection waiting to be uploaded, as a driver handle. Set
+     * when a track turns out to carry one, consumed on the GL thread.
+     */
+    private val pendingMesh = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /**
+     * One drawable run of a file's mesh: its own buffer, its own primitive type.
+     * The file stores the triangles expanded, so there is nothing to index.
+     */
+    private class Run(val buffer: Int, val vertexCount: Int, val glMode: Int)
+
+    /**
+     * The file's own geometry, one entry per eye, or null when the sphere is
+     * being used. Two entries mean the file gives each eye its own mesh with the
+     * texture coordinates already pointing at that eye's half of the frame; one
+     * means both eyes share it and the stereo window still has to split it.
+     */
+    private var fileMeshes: List<List<Run>>? = null
 
     private val texMatrix = FloatArray(16)
     private val uvWindow = FloatArray(4)
@@ -236,6 +259,13 @@ class PanoramaLayer(private val context: Context) {
     }
 
     val currentProjection: Int get() = projection
+
+    /**
+     * Whether the file supplied its own geometry. When it did, the coverage and
+     * lens shape come from the mesh and the 360°/180° choice does not apply.
+     */
+    @Volatile var usingFileMesh: Boolean = false
+        private set
 
     /**
      * How the frame packs its eyes, as chosen by the viewer. Overrides both the
@@ -332,6 +362,7 @@ class PanoramaLayer(private val context: Context) {
             meshDirty = false
             uploadSphere()
         }
+        pendingMesh.getAndSet(0L).takeIf { it != 0L }?.let(::uploadMesh)
         if (frameAvailable.compareAndSet(true, false)) {
             surfaceTexture?.updateTexImage()
         }
@@ -346,11 +377,19 @@ class PanoramaLayer(private val context: Context) {
      * reinterpreted as offsets into whatever vertex buffer happens to be bound.
      */
     fun draw(eye: Int, headW: Float, headX: Float, headY: Float, headZ: Float, aspect: Float) {
-        if (!glReady || !isActive || indexCount == 0) return
+        val meshes = fileMeshes
+        if (!glReady || !isActive) return
+        if (meshes == null && indexCount == 0) return
 
         NativeGlasses.panoViewProjection(headW, headX, headY, headZ, fovDegrees, aspect, mvpBytes)
         surfaceTexture?.getTransformMatrix(texMatrix)
-        NativeGlasses.panoUvWindow(stereoLayout, eye, uvWindow)
+        // A file that supplies one mesh per eye has already aimed each one at its
+        // own half of the frame, so splitting it again would halve it twice.
+        if (meshes != null && meshes.size > 1) {
+            uvWindow[0] = 1f; uvWindow[1] = 0f; uvWindow[2] = 1f; uvWindow[3] = 0f
+        } else {
+            NativeGlasses.panoUvWindow(stereoLayout, eye, uvWindow)
+        }
 
         GLES20.glUseProgram(program)
 
@@ -365,14 +404,8 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glFrontFace(GLES20.GL_CCW)
         GLES20.glCullFace(GLES20.GL_BACK)
 
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBuffer)
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, indexBuffer)
         GLES20.glEnableVertexAttribArray(aPosition)
-        GLES20.glVertexAttribPointer(aPosition, 3, GLES20.GL_FLOAT, false, VERTEX_STRIDE, 0)
         GLES20.glEnableVertexAttribArray(aTexCoord)
-        GLES20.glVertexAttribPointer(
-            aTexCoord, 2, GLES20.GL_FLOAT, false, VERTEX_STRIDE, 3 * Float.SIZE_BYTES,
-        )
 
         mvp.position(0)
         GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp)
@@ -383,7 +416,19 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
         GLES20.glUniform1i(uTexture, 0)
 
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, indexCount, GLES20.GL_UNSIGNED_SHORT, 0)
+        if (meshes != null) {
+            // The file's own geometry. Its winding is whatever the camera vendor
+            // chose, so culling comes off for it — the sphere's does not.
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            for (run in meshes[eye.coerceIn(0, meshes.size - 1)]) {
+                bindVertices(run.buffer)
+                GLES20.glDrawArrays(run.glMode, 0, run.vertexCount)
+            }
+        } else {
+            bindVertices(vertexBuffer)
+            GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, indexBuffer)
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES, indexCount, GLES20.GL_UNSIGNED_SHORT, 0)
+        }
 
         GLES20.glDisableVertexAttribArray(aPosition)
         GLES20.glDisableVertexAttribArray(aTexCoord)
@@ -393,8 +438,18 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glDepthMask(true)
     }
 
+    /** Points the attribute pointers at a buffer of interleaved `[x, y, z, u, v]`. */
+    private fun bindVertices(buffer: Int) {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, buffer)
+        GLES20.glVertexAttribPointer(aPosition, 3, GLES20.GL_FLOAT, false, VERTEX_STRIDE, 0)
+        GLES20.glVertexAttribPointer(
+            aTexCoord, 2, GLES20.GL_FLOAT, false, VERTEX_STRIDE, 3 * Float.SIZE_BYTES,
+        )
+    }
+
     /** Drop every GL object. GL thread only. */
     fun releaseGl() {
+        releaseFileMeshes()
         surface?.release()
         surface = null
         surfaceTexture?.let {
@@ -430,6 +485,9 @@ class PanoramaLayer(private val context: Context) {
      * rather than drawing a broken mesh.
      */
     private fun uploadSphere(): Boolean {
+        // Going back to the sphere means the file's mesh, if any, no longer
+        // applies.
+        releaseFileMeshes()
         val vertexFloats = NativeGlasses.panoVertexCount(RINGS, SECTORS) * VERTEX_FLOATS
         val indices = NativeGlasses.panoIndexCount(RINGS, SECTORS)
         if (vertexFloats <= 0 || indices <= 0) {
@@ -496,6 +554,9 @@ class PanoramaLayer(private val context: Context) {
         // the viewer's correction to it both described that file, not this one.
         containerLayout = null
         chosenLayout = null
+        // The previous file's mesh describes the previous file.
+        pendingMesh.getAndSet(0L).takeIf { it != 0L }?.let(NativeGlasses::meshFree)
+        meshDirty = true
         status = Status.OPENING
         durationMs = -1
 
@@ -553,13 +614,7 @@ class PanoramaLayer(private val context: Context) {
                 "video ${format.width}x${format.height} ${format.sampleMimeType} " +
                     "stereoMode=${format.stereoMode}",
             )
-            if (format.projectionData != null) {
-                // A `sv3d` mesh projection — fisheye rigs and VR180 cameras write
-                // these. The mesh is in the file and would have to be uploaded in
-                // place of the sphere; until then the equirectangular sphere is
-                // the wrong shape for it and the picture will be distorted.
-                Log.w(TAG, "${source.label} uses a mesh projection; rendering it as equirectangular")
-            }
+            format.projectionData?.let(::adoptMeshProjection)
             containerLayout = when (format.stereoMode) {
                 C.STEREO_MODE_MONO -> NativeGlasses.PANO_MONO
                 C.STEREO_MODE_TOP_BOTTOM -> NativeGlasses.PANO_OVER_UNDER
@@ -572,6 +627,85 @@ class PanoramaLayer(private val context: Context) {
                 Log.i(TAG, "${source.label} declares ${PanoramaCatalogue.layoutLabel(it)}")
             }
         }
+    }
+
+    /**
+     * Takes the mesh out of a file that carries one, off the calling thread.
+     *
+     * The payload is deflated and its size comes from the file, so parsing does
+     * not belong on whichever thread happens to deliver the track change.
+     */
+    private fun adoptMeshProjection(projectionData: ByteArray) {
+        Thread({
+            val handle = NativeGlasses.meshParse(projectionData)
+            if (handle == 0L) {
+                Log.w(TAG, "projection box carries no mesh this can read")
+                return@Thread
+            }
+            // A mesh arriving while another is still queued would strand the
+            // older handle; free it here rather than leaking it.
+            val previous = pendingMesh.getAndSet(handle)
+            if (previous != 0L) NativeGlasses.meshFree(previous)
+            Log.i(TAG, "mesh projection: ${NativeGlasses.meshCount(handle)} mesh(es)")
+        }, "PanoramaMesh").start()
+    }
+
+    /** GL thread. Uploads a parsed mesh and takes over from the sphere. */
+    private fun uploadMesh(handle: Long) {
+        try {
+            val eyeCount = NativeGlasses.meshCount(handle)
+            if (eyeCount <= 0) return
+            val info = IntArray(3)
+            val uploaded = ArrayList<List<Run>>(eyeCount)
+            for (eye in 0 until eyeCount) {
+                val runs = ArrayList<Run>()
+                for (sub in 0 until NativeGlasses.meshSubmeshCount(handle, eye)) {
+                    if (NativeGlasses.meshSubmeshInfo(handle, eye, sub, info) != 0) continue
+                    val (drawMode, vertexCount) = info[0] to info[1]
+                    if (vertexCount <= 0) continue
+                    val bytes = ByteBuffer
+                        .allocateDirect(vertexCount * VERTEX_FLOATS * Float.SIZE_BYTES)
+                        .order(ByteOrder.nativeOrder())
+                    if (NativeGlasses.meshCopy(handle, eye, sub, bytes) != vertexCount) continue
+                    bytes.position(0)
+                    val ids = IntArray(1)
+                    GLES20.glGenBuffers(1, ids, 0)
+                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, ids[0])
+                    GLES20.glBufferData(
+                        GLES20.GL_ARRAY_BUFFER, bytes.capacity(), bytes, GLES20.GL_STATIC_DRAW,
+                    )
+                    runs += Run(ids[0], vertexCount, glDrawMode(drawMode))
+                }
+                if (runs.isNotEmpty()) uploaded += runs
+            }
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            if (uploaded.isEmpty()) return
+            releaseFileMeshes()
+            fileMeshes = uploaded
+            usingFileMesh = true
+            Log.i(
+                TAG,
+                "using the file's mesh: ${uploaded.size} eye(s), " +
+                    "${uploaded.sumOf { runs -> runs.sumOf { it.vertexCount } }} vertices",
+            )
+        } finally {
+            NativeGlasses.meshFree(handle)
+        }
+    }
+
+    private fun glDrawMode(fileMode: Int): Int = when (fileMode) {
+        1 -> GLES20.GL_TRIANGLE_STRIP
+        2 -> GLES20.GL_TRIANGLE_FAN
+        else -> GLES20.GL_TRIANGLES
+    }
+
+    /** GL thread. */
+    private fun releaseFileMeshes() {
+        fileMeshes?.forEach { runs ->
+            runs.forEach { GLES20.glDeleteBuffers(1, intArrayOf(it.buffer), 0) }
+        }
+        fileMeshes = null
+        usingFileMesh = false
     }
 
     private fun selectedVideoFormat(tracks: Tracks): Format? = tracks.groups

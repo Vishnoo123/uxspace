@@ -821,6 +821,12 @@ object WorkspaceController {
     val panoramaProjection: Int
         get() = renderer?.panoramaProjection ?: NativeGlasses.PANO_EQUIRECT_360
 
+    /**
+     * Whether the file supplied its own projection mesh, in which case the
+     * coverage setting does not apply — the mesh says what the lens did.
+     */
+    val panoramaUsesFileMesh: Boolean get() = renderer?.panoramaUsesFileMesh ?: false
+
     /** The packing currently in use. */
     val panoramaStereoLayout: Int
         get() = renderer?.panoramaStereoLayout ?: NativeGlasses.PANO_MONO

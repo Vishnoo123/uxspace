@@ -54,6 +54,15 @@ int xr_predict(XrTracker *t, float w, float x, float y, float z, float dt_second
                float *out);
 int xr_angular_rate(XrTracker *t, float *out);
 
+// Mesh projections, from the file's own sv3d/proj box.
+typedef struct XrMesh XrMesh;
+XrMesh *xr_mesh_parse(const unsigned char *data, size_t len);
+int xr_mesh_count(const XrMesh *p);
+int xr_mesh_submesh_count(const XrMesh *p, int mesh);
+int xr_mesh_submesh_info(const XrMesh *p, int mesh, int submesh, int *out);
+int xr_mesh_copy(const XrMesh *p, int mesh, int submesh, float *out, size_t cap);
+void xr_mesh_free(XrMesh *p);
+
 // Panorama geometry and camera maths, from the crate's `render` feature.
 unsigned int xr_pano_vertex_count(unsigned int rings, unsigned int sectors);
 unsigned int xr_pano_index_count(unsigned int rings, unsigned int sectors);
@@ -544,6 +553,79 @@ Java_com_uxspace_glasses_NativeGlasses_getAngularRate(JNIEnv *env, jobject, jflo
     }
     env->SetFloatArrayRegion(out, 0, 3, rate);
     return 0;
+}
+
+// ---- Mesh projections -------------------------------------------------------
+//
+// The handle is passed to Kotlin as a jlong. It lives from meshParse to
+// meshFree, which bracket a single upload on the GL thread.
+
+/// Parses a `proj` box. Returns a handle, or 0 if there is no mesh in it.
+JNIEXPORT jlong JNICALL
+Java_com_uxspace_glasses_NativeGlasses_meshParse(JNIEnv *env, jobject, jbyteArray data) {
+    if (data == nullptr) {
+        return 0;
+    }
+    const jsize len = env->GetArrayLength(data);
+    if (len <= 0) {
+        return 0;
+    }
+    jbyte *bytes = env->GetByteArrayElements(data, nullptr);
+    if (bytes == nullptr) {
+        return 0;
+    }
+    XrMesh *mesh = xr_mesh_parse(reinterpret_cast<const unsigned char *>(bytes),
+                                 static_cast<size_t>(len));
+    env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
+    BRIDGE_LOG(ANDROID_LOG_INFO, "meshParse: %d bytes -> %s", len, mesh ? "mesh" : "no mesh");
+    return reinterpret_cast<jlong>(mesh);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_meshCount(JNIEnv *, jobject, jlong handle) {
+    return xr_mesh_count(reinterpret_cast<const XrMesh *>(handle));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_meshSubmeshCount(JNIEnv *, jobject, jlong handle,
+                                                        jint mesh) {
+    return xr_mesh_submesh_count(reinterpret_cast<const XrMesh *>(handle), mesh);
+}
+
+/// Writes [drawMode, vertexCount, textureId].
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_meshSubmeshInfo(
+        JNIEnv *env, jobject, jlong handle, jint mesh, jint submesh, jintArray out) {
+    if (out == nullptr || env->GetArrayLength(out) < 3) {
+        return -1;
+    }
+    int info[3];
+    if (xr_mesh_submesh_info(reinterpret_cast<const XrMesh *>(handle), mesh, submesh, info) != 0) {
+        return -1;
+    }
+    env->SetIntArrayRegion(out, 0, 3, info);
+    return 0;
+}
+
+/// Copies one sub-mesh as interleaved [x, y, z, u, v] into a direct buffer.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_meshCopy(
+        JNIEnv *env, jobject, jlong handle, jint mesh, jint submesh, jobject out) {
+    if (out == nullptr) {
+        return -1;
+    }
+    auto *ptr = static_cast<float *>(env->GetDirectBufferAddress(out));
+    const jlong cap = env->GetDirectBufferCapacity(out);
+    if (ptr == nullptr || cap <= 0) {
+        return -1;
+    }
+    return xr_mesh_copy(reinterpret_cast<const XrMesh *>(handle), mesh, submesh, ptr,
+                        static_cast<size_t>(cap) / sizeof(float));
+}
+
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_meshFree(JNIEnv *, jobject, jlong handle) {
+    xr_mesh_free(reinterpret_cast<XrMesh *>(handle));
 }
 
 } // extern "C"

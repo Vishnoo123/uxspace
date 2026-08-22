@@ -89,4 +89,17 @@ interface IPrivilegedService {
      * Idempotent — silent no-op when no VITURE device is present.
      */
     void rescanGlassesUsb() = 15;
+
+    /**
+     * Ask the display to change mode.
+     *
+     * The glasses re-advertise when they are put into their side-by-side mode,
+     * and the modes they then offer include 3840x1080 — but Android settles on
+     * whatever it settles on, and it settled on 640x480. Setting a window's
+     * preferredDisplayModeId does not move it; an app cannot override the
+     * display's mode. From shell uid it is one call.
+     *
+     * Pass a width of 0 to clear the request and let Android choose again.
+     */
+    void setPreferredDisplayMode(int displayId, int width, int height, float refreshRate) = 17;
 }

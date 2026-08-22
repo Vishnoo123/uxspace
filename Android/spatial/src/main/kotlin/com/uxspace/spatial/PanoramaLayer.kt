@@ -531,6 +531,7 @@ class PanoramaLayer(private val context: Context) {
         // Going back to the sphere means the file's mesh, if any, no longer
         // applies.
         releaseFileMeshes()
+        if (projection == NativeGlasses.PANO_FLAT) return uploadScreen()
         val vertexFloats = NativeGlasses.panoVertexCount(RINGS, SECTORS) * VERTEX_FLOATS
         val indices = NativeGlasses.panoIndexCount(RINGS, SECTORS)
         if (vertexFloats <= 0 || indices <= 0) {

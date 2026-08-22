@@ -24,7 +24,17 @@ object WorkspaceController {
     private var renderer: WorkspaceRenderer? = null
 
     @Volatile
-    private var viewMode = WorkspaceRenderer.ViewMode.PINNED
+    /**
+     * Free by default, so the workspace is world-fixed and head tracking works
+     * without being switched on first.
+     *
+     * Pinned locks the scene to the viewport, which makes the glasses a monitor
+     * strapped to your face — a reasonable thing to want, and the wrong thing to
+     * start with on hardware whose whole point is that the picture stays where
+     * you left it. It falls back to pinned on its own when tracking is not
+     * running.
+     */
+    private var viewMode = WorkspaceRenderer.ViewMode.FREE
 
     /** How much of the glasses display the scene fills, centred (1.0 = full). */
     @Volatile
@@ -390,6 +400,18 @@ object WorkspaceController {
         renderer.setViewMode(viewMode)
         renderer.setScreenBand(screenBandState)
         renderer.applyLayout(effectiveLayout())
+        // Everything else the controller holds on the renderer's behalf.
+        //
+        // A renderer is not created once. Putting the glasses into their
+        // side-by-side mode makes the display re-enumerate, which builds a new
+        // Presentation and a new renderer — and the old one was the only thing
+        // that knew stereo had been switched on. The result was a 3840-wide
+        // frame with one eye's picture in it and nothing in the other half.
+        renderer.setStereo(stereoState)
+        renderer.setIpdMillimetres(ipdMillimetresState)
+        renderer.setPanoramaImmersive(panoramaImmersiveState)
+        renderer.setPanoramaZoom(panoramaZoomState)
+        openPanoramaSource?.let { renderer.openPanorama(it) }
     }
 
     private fun clampLayoutStateToEnabled() {
@@ -774,12 +796,14 @@ object WorkspaceController {
      * default — it replaces the virtual screens rather than sitting behind them.
      */
     fun openPanorama(source: PanoramaLayer.Source) {
+        openPanoramaSource = source
         panoramaListeners.forEach { it() }
         renderer?.openPanorama(source)
     }
 
     /** Stop playback and return to the workspace. */
     fun closePanorama() {
+        openPanoramaSource = null
         renderer?.closePanorama()
         panoramaListeners.forEach { it() }
     }
@@ -868,6 +892,22 @@ object WorkspaceController {
 
     val isStereo: Boolean get() = stereoState
 
+    /**
+     * Sends a raw display mode to the glasses without changing what is drawn.
+     *
+     * For putting the panel back in step with the renderer after a restart —
+     * see [WorkspacePresentation]. Use [setStereo] to change both together.
+     */
+    internal fun setPanelDisplayMode(mode: Int): Boolean {
+        val result = runCatching { NativeGlasses.setDisplayMode(mode) }
+            .onFailure { Log.w(TAG, "could not set the panel to 0x%02X".format(mode), it) }
+            .getOrDefault(-1)
+        // A negative result means there is no open session to send it on, which
+        // is silent unless it is said out loud — and it was, for a while.
+        if (result != 0) Log.w(TAG, "panel refused 0x%02X (%d)".format(mode, result))
+        return result == 0
+    }
+
     /** Separation between the eye cameras, in millimetres. */
     fun setIpdMillimetres(mm: Float) {
         ipdMillimetresState = mm
@@ -875,6 +915,15 @@ object WorkspaceController {
     }
 
     val ipdMillimetres: Float get() = ipdMillimetresState
+
+    /**
+     * What is playing, kept here rather than only in the renderer.
+     *
+     * A renderer does not outlive a display change, and switching the glasses
+     * into their side-by-side mode causes one — so the act of turning 3D on was
+     * stopping the film it was turned on for.
+     */
+    @Volatile private var openPanoramaSource: PanoramaLayer.Source? = null
 
     @Volatile private var panoramaZoomState = 1f
     @Volatile private var panoramaImmersiveState = true
@@ -892,6 +941,19 @@ object WorkspaceController {
     fun addStereoListener(listener: () -> Unit) { stereoListeners += listener }
 
     fun removeStereoListener(listener: () -> Unit) { stereoListeners -= listener }
+
+    /**
+     * Asks for a display mode. Wired by `:app` to the privileged helper, because
+     * an app's own request is one the display service may ignore — and on the
+     * glasses it does.
+     */
+    @Volatile
+    var requestDisplayModeHook: ((displayId: Int, width: Int, height: Int, refreshRate: Float) -> Unit)? = null
+
+    internal fun requestDisplayMode(displayId: Int, width: Int, height: Int, refreshRate: Float) {
+        requestDisplayModeHook?.invoke(displayId, width, height, refreshRate)
+            ?: Log.w(TAG, "no way to ask for ${width}x$height — the helper is not wired")
+    }
 
     /** 1920×1080, one image for both eyes. */
     const val DISPLAY_MODE_2D = 0x31

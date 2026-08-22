@@ -123,7 +123,8 @@ class WorkspaceRenderer(
     @Volatile private var anchorZ = 0f
 
     /** How the scene tracks the head. */
-    @Volatile private var viewMode = ViewMode.PINNED
+    /** Free by default; see [WorkspaceController]'s own default for why. */
+    @Volatile private var viewMode = ViewMode.FREE
 
     /** Whether the scene follows the head ([PINNED]) or stays put in the world ([FREE]). */
     enum class ViewMode { PINNED, FREE }

@@ -69,6 +69,39 @@ const val EXTRA_PANORAMA_LAYOUT = "com.uxspace.extra.PANORAMA_LAYOUT"
  */
 const val EXTRA_PROBE_DISPLAY_MODES = "com.uxspace.extra.PROBE_DISPLAY_MODES"
 
+/**
+ * Debug-only intent extra forcing the projection: 0 full sphere, 1 VR180,
+ * 2 a flat screen.
+ *
+ * The settings panel is the way a person chooses this. A panel on a display
+ * only the glasses can see is not reachable from a test harness, and geometry
+ * is the one thing no test off the device can judge — so debug builds take it
+ * from an intent as well.
+ */
+const val EXTRA_PANORAMA_PROJECTION = "com.uxspace.extra.PANORAMA_PROJECTION"
+
+/** Debug-only intent extra switching side-by-side stereo on or off. */
+const val EXTRA_STEREO = "com.uxspace.extra.STEREO"
+
+/**
+ * Debug-only intent extra sending a raw display-mode number to the glasses.
+ *
+ * `0x31` and `0x32` are the two the vendor SDK was seen to build; the numbering
+ * leaves obvious neighbours, and the SDK has a separate 2D/3D call that is not
+ * mapped, so which number actually makes the panel split a frame between the
+ * eyes is an open question that only the hardware can answer.
+ */
+const val EXTRA_DISPLAY_MODE = "com.uxspace.extra.DISPLAY_MODE"
+
+/**
+ * Debug-only intent extra recentring the view on where the head is now.
+ *
+ * The workspace is world-fixed, so it stays where it was left — which is
+ * correct, and means a test harness that cannot pick the glasses up needs a way
+ * to bring it back in front of them.
+ */
+const val EXTRA_RECENTRE = "com.uxspace.extra.RECENTRE"
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -329,6 +362,12 @@ class MainActivity : ComponentActivity() {
         // The in-view toolbar's DOF-retry button routes here too, so both report success /
         // failure the same way. (WorkspacePresentation no longer owns this hook.)
         WorkspaceController.retryHeadTracking = { mainHandler.post { attemptReconnectDof() } }
+        // Only the shell-uid helper can move the display's mode; a window's own
+        // preference is a request the display service may ignore, and on the
+        // glasses it does.
+        WorkspaceController.requestDisplayModeHook = { displayId, width, height, refreshRate ->
+            PrivilegedService.setPreferredDisplayMode(displayId, width, height, refreshRate)
+        }
         // Tap = one-shot screenshot; long-press = start/stop frame-sequence recording.
         binding.captureButton.setOnClickListener { onSnapshot() }
         binding.captureButton.setOnLongClickListener {
@@ -485,6 +524,7 @@ class MainActivity : ComponentActivity() {
         requestVideoPermissionIfNeeded()
         renderStatus()
         playIfPanorama(intent)
+        applyDebugOverrides(intent)
         runDebugProbeIfRequested(intent)
     }
 
@@ -514,6 +554,31 @@ class MainActivity : ComponentActivity() {
      * If the workspace is not up yet the request is still made: the layer holds it
      * until the renderer has a surface for the decoder to write into.
      */
+    /**
+     * Applies the debug-only overrides an intent carries. Release builds ignore
+     * them entirely.
+     */
+    private fun applyDebugOverrides(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        intent.getIntExtra(EXTRA_PANORAMA_PROJECTION, -1).takeIf { it in 0..2 }?.let {
+            Log.i("UxSpace/Main", "debug: projection $it")
+            WorkspaceController.setPanoramaProjection(it)
+        }
+        intent.getIntExtra(EXTRA_DISPLAY_MODE, -1).takeIf { it > 0 }?.let {
+            Log.i("UxSpace/Main", "debug: display mode 0x%02X".format(it))
+            com.uxspace.glasses.NativeGlasses.setDisplayMode(it)
+        }
+        if (intent.getBooleanExtra(EXTRA_RECENTRE, false)) {
+            Log.i("UxSpace/Main", "debug: recentre")
+            WorkspaceController.alignVerticalToHead()
+        }
+        if (intent.hasExtra(EXTRA_STEREO)) {
+            val stereo = intent.getBooleanExtra(EXTRA_STEREO, false)
+            Log.i("UxSpace/Main", "debug: stereo $stereo")
+            WorkspaceController.setStereo(stereo)
+        }
+    }
+
     private fun runDebugProbeIfRequested(intent: Intent) {
         if (!BuildConfig.DEBUG) return
         if (!intent.getBooleanExtra(EXTRA_PROBE_DISPLAY_MODES, false)) return
@@ -537,8 +602,8 @@ class MainActivity : ComponentActivity() {
         Log.i(
             "UxSpace/Main",
             "playing ${source.label} as ${
-                com.uxspace.spatial.PanoramaCatalogue.layoutLabel(source.layout)
-            } 360°",
+                com.uxspace.spatial.PanoramaCatalogue.projectionLabel(source.projection)
+            } ${com.uxspace.spatial.PanoramaCatalogue.layoutLabel(source.layout)}",
         )
         WorkspaceController.openPanorama(source)
     }
@@ -561,6 +626,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         playIfPanorama(intent)
+        applyDebugOverrides(intent)
         runDebugProbeIfRequested(intent)
         if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
             val dev = intent.getParcelableExtra<android.hardware.usb.UsbDevice>(UsbManager.EXTRA_DEVICE)

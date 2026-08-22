@@ -356,6 +356,42 @@ class PrivilegedServer() : IPrivilegedService.Stub() {
      * pose stream has been quiet for several seconds — empirically the BT-keyboard
      * pair sometimes wedges the Carina endpoint until something tickles the bus.
      */
+    /**
+     * Sets, or clears, the display's user-preferred mode.
+     *
+     * Done by asking the display service rather than by reaching into it: the
+     * shell command is the supported route from this uid, it is one process, and
+     * it works on every Android version that has the setting at all.
+     */
+    override fun setPreferredDisplayMode(
+        displayId: Int,
+        width: Int,
+        height: Int,
+        refreshRate: Float,
+    ) {
+        val command = if (width <= 0 || height <= 0) {
+            listOf("cmd", "display", "clear-user-preferred-display-mode", displayId.toString())
+        } else {
+            listOf(
+                "cmd", "display", "set-user-preferred-display-mode",
+                width.toString(), height.toString(), refreshRate.toInt().toString(),
+                displayId.toString(),
+            )
+        }
+        try {
+            val process = ProcessBuilder(command).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+            val code = process.waitFor()
+            if (code != 0 || output.isNotEmpty()) {
+                Log.w(TAG, "display mode: exit $code${if (output.isEmpty()) "" else " — $output"}")
+            } else {
+                Log.i(TAG, "display $displayId -> ${width}x$height @ ${refreshRate.toInt()} Hz")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "could not set the display mode", e)
+        }
+    }
+
     override fun rescanGlassesUsb() {
         try {
             val devicesRoot = File("/sys/bus/usb/devices")

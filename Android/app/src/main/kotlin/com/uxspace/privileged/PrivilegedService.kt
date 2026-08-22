@@ -388,6 +388,24 @@ object PrivilegedService {
      * runs on the helper's worker thread and the resulting USB_DEVICE_ATTACHED intent
      * re-triggers [com.uxspace.spatial.WorkspacePresentation.retryHeadTracking].
      */
+    /**
+     * Asks the display to change mode, through the helper.
+     *
+     * An app cannot do this for itself: setting a window's preferred mode is a
+     * request the display service is free to ignore, and on the glasses it is
+     * ignored. Width 0 clears the request.
+     */
+    fun setPreferredDisplayMode(displayId: Int, width: Int, height: Int, refreshRate: Float) {
+        val helper = service ?: run {
+            Log.w(TAG, "display mode ignored — helper not READY (state=$state)")
+            return
+        }
+        worker.execute {
+            runCatching { helper.setPreferredDisplayMode(displayId, width, height, refreshRate) }
+                .onFailure { Log.w(TAG, "could not set the display mode", it) }
+        }
+    }
+
     fun rescanGlassesUsb() {
         val helper = service ?: run {
             Log.w(TAG, "rescanGlassesUsb ignored — helper not READY (state=$state)")

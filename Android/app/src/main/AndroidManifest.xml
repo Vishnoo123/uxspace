@@ -90,6 +90,26 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="video/*" />
             </intent-filter>
+            <!--
+              A link to a stream, which is the other half of "open this with
+              UxSpace". A manifest is not a video file and does not arrive with
+              a video mime type — servers hand DASH and HLS over as text or as
+              octet-stream — so matching on the extension is what makes a pasted
+              link reach the player rather than a browser.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.mpd" />
+                <data android:pathPattern=".*\\.m3u8" />
+                <data android:pathPattern=".*\\.mp4" />
+                <data android:pathPattern=".*\\.mkv" />
+                <data android:pathPattern=".*\\.webm" />
+            </intent-filter>
 
             <!--
               Connecting the VITURE glasses launches UxSpace and, by virtue of receiving this

@@ -39,6 +39,10 @@ dependencies {
     // rather than libVLC.
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
+    // DASH sits beside HLS because the two split the streaming world between
+    // them, and which one a URL turns out to be is not something the person
+    // pasting it should have to know.
+    implementation(libs.media3.exoplayer.dash)
     implementation(libs.media3.common)
 
     testImplementation(libs.junit)

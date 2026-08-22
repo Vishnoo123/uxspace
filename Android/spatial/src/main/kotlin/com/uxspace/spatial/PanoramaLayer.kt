@@ -920,14 +920,18 @@ class PanoramaLayer(private val context: Context) {
         playerHandler.post {
             releasePlayerOnHandler()
             runCatching {
+                val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context)
+                trackSelector = selector
+                aimTrackSelectionAtThePanel(selector, next.layout)
                 ExoPlayer.Builder(context)
                     .setLooper(Looper.getMainLooper())
+                    .setTrackSelector(selector)
                     .build()
                     .apply {
                         setVideoSurface(target)
                         repeatMode = Player.REPEAT_MODE_ONE
                         addListener(playerListener(next))
-                        setMediaItem(MediaItem.fromUri(next.uri))
+                        setMediaItem(mediaItemFor(next))
                         prepare()
                         play()
                         player = this
@@ -937,6 +941,84 @@ class PanoramaLayer(private val context: Context) {
                 status = Status.FAILED
             }
         }
+    }
+
+    /**
+     * The track selector, so the quality ceiling can be raised once the packing
+     * is known. Player thread only.
+     */
+    private var trackSelector:
+        androidx.media3.exoplayer.trackselection.DefaultTrackSelector? = null
+
+    /**
+     * Builds the media item, naming the container where the URL implies one.
+     *
+     * A local file needs none of this — the first bytes say what it is. A
+     * manifest does: a DASH `.mpd` and an HLS `.m3u8` are both text, and plenty
+     * of servers hand them over as `application/octet-stream`, which leaves the
+     * player sniffing XML for a video header it will not find.
+     */
+    @androidx.media3.common.util.UnstableApi
+    private fun mediaItemFor(source: Source): MediaItem {
+        val uri = source.uri.toString()
+        val builder = MediaItem.Builder().setUri(source.uri)
+        com.uxspace.spatial.media.StreamSource.mimeTypeFor(uri)?.let {
+            Log.i(TAG, "${source.label} looks like $it")
+            builder.setMimeType(it)
+        }
+        return builder.build()
+    }
+
+    /**
+     * Tells the player to choose renditions for the glasses rather than for the
+     * phone.
+     *
+     * Left to itself, media3 sizes its choice to the display it is given, and
+     * the display it is given is a phone: six inches at arm's length, where
+     * 1080p is generous and anything more is waste. These glasses are 1920x1080
+     * *per eye* across fifty degrees, and it is worse than that for the packed
+     * formats — a side-by-side stream needs 3840 across before either eye sees
+     * a full picture, and an over-under one needs 2160 down.
+     *
+     * So the ceiling comes from the panel and the packing. The floor matters
+     * too and is the less obvious half: without one, a slow second drops the
+     * stream to a low rendition, and a low rendition magnified across fifty
+     * degrees does not look like a soft picture but like a broken one. Better
+     * to let the buffer run down and recover than to show that.
+     *
+     * A panorama is a different question again, and the answer is "as much as
+     * there is": only a fraction of a sphere is on the panel at once, so a 4K
+     * 360 video puts about five hundred pixels across a screen 1920 wide. There
+     * is no such thing as too much, and the cap exists only because the decoder
+     * has one.
+     */
+    @androidx.media3.common.util.UnstableApi
+    private fun aimTrackSelectionAtThePanel(
+        selector: androidx.media3.exoplayer.trackselection.DefaultTrackSelector,
+        layout: Int,
+    ) {
+        val panoramic = projection != NativeGlasses.PANO_FLAT
+        val (maxWidth, maxHeight) = if (panoramic) {
+            com.uxspace.spatial.media.StreamSource.maximumPanoramaSize()
+        } else {
+            com.uxspace.spatial.media.StreamSource.maximumVideoSize(layout)
+        }
+        selector.setParameters(
+            selector.buildUponParameters()
+                .setMaxVideoSize(maxWidth, maxHeight)
+                // Half of one eye is the point below which magnifying it across
+                // the panel stops being soft and starts being wrong.
+                .setMinVideoSize(
+                    com.uxspace.spatial.media.StreamSource.EYE_WIDTH / 2,
+                    com.uxspace.spatial.media.StreamSource.EYE_HEIGHT / 2,
+                )
+                // The phone's own screen must not enter into it. This is the
+                // setting that otherwise quietly caps everything at 1080p.
+                .setViewportSizeToPhysicalDisplaySize(context, false)
+                .setViewportSize(maxWidth, maxHeight, false)
+                .build(),
+        )
+        Log.i(TAG, "asking for up to ${maxWidth}x$maxHeight (panorama=$panoramic)")
     }
 
     private fun playerListener(source: Source) = object : Player.Listener {
@@ -993,6 +1075,11 @@ class PanoramaLayer(private val context: Context) {
             }
             containerLayout?.let {
                 Log.i(TAG, "${source.label} declares ${PanoramaCatalogue.layoutLabel(it)}")
+                // A packing the file declared may be wider or taller than the
+                // one guessed from its name, and the ceiling was set from the
+                // guess. Raising it here lets an adaptive stream step up to the
+                // rendition that actually fills both eyes.
+                trackSelector?.let { selector -> aimTrackSelectionAtThePanel(selector, it) }
             }
         }
     }
@@ -1126,6 +1213,7 @@ class PanoramaLayer(private val context: Context) {
         .firstOrNull()
 
     private fun releasePlayer() {
+        trackSelector = null
         status = Status.IDLE
         source = null
         durationMs = -1

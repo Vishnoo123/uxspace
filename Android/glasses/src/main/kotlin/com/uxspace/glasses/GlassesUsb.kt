@@ -153,5 +153,23 @@ class GlassesUsb(
                 ?: return false
             return usb.deviceList.values.any(::isVitureDevice)
         }
+
+        /**
+         * The USB product id of the attached glasses, or 0 for none.
+         *
+         * Which pair it is decides the field of view, and the field of view
+         * cannot be worked out any other way: there is no sensor pointed at the
+         * virtual image and nothing on the wire that reports it. The id is the
+         * only thing that says which lenses are in front of somebody's eyes.
+         *
+         * Logged on every connection even when unrecognised, because the ids of
+         * the models nobody here has plugged in are exactly what the driver's
+         * table is missing.
+         */
+        fun attachedProductId(context: Context): Int {
+            val usb = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+                ?: return 0
+            return usb.deviceList.values.firstOrNull(::isVitureDevice)?.productId ?: 0
+        }
     }
 }

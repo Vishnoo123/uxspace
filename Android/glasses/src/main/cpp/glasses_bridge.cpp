@@ -96,6 +96,8 @@ unsigned int xr_screen_vertex_count(unsigned int segments);
 int xr_screen_mesh(unsigned int segments, float distance, float width_deg, float aspect,
                    float curvature, float *out, size_t cap_floats);
 float xr_pano_fov_for_zoom(float zoom);
+float xr_fov_for_panel(unsigned int product_id, unsigned int eye_w, unsigned int eye_h);
+int xr_model_info(unsigned int product_id, float *out);
 
 } // extern "C"
 
@@ -663,6 +665,31 @@ Java_com_uxspace_glasses_NativeGlasses_panoViewProjection(
         return -1;
     }
     return xr_pano_mvp(w, x, y, z, fovYDegrees, aspect, eyeOffset, ptr);
+}
+
+/// The vertical field of view to render at, for these glasses and this panel.
+JNIEXPORT jfloat JNICALL
+Java_com_uxspace_glasses_NativeGlasses_fovForPanel(
+        JNIEnv *, jobject, jint productId, jint eyeWidth, jint eyeHeight) {
+    return xr_fov_for_panel(static_cast<unsigned int>(productId),
+                            static_cast<unsigned int>(eyeWidth),
+                            static_cast<unsigned int>(eyeHeight));
+}
+
+/// What is known about these glasses: [diagonalFovDegrees, eyeWidth, eyeHeight,
+/// verified]. Returns 0 when recognised, -1 when not.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_modelInfo(
+        JNIEnv *env, jobject, jint productId, jfloatArray out) {
+    if (out == nullptr || env->GetArrayLength(out) < 4) {
+        return -1;
+    }
+    float info[4];
+    if (xr_model_info(static_cast<unsigned int>(productId), info) != 0) {
+        return -1;
+    }
+    env->SetFloatArrayRegion(out, 0, 4, info);
+    return 0;
 }
 
 /// The vertical field of view a zoom factor corresponds to. Pure maths, no

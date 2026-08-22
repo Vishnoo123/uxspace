@@ -1304,10 +1304,21 @@ class WorkspaceRenderer(
      * and is taken at its word.
      */
     private fun fullViewportAspect(): Float {
-        if (glassesPanel) return GLASSES_EYE_ASPECT
+        if (glassesPanel) return glassesEyeAspect
         val width = if (stereo) surfaceWidth / 2 else surfaceWidth
         return if (surfaceHeight > 0) width.toFloat() / surfaceHeight else 1f
     }
+
+    /**
+     * One eye's shape, taken from the panel rather than assumed.
+     *
+     * 16:9 is right for every pair of these glasses but one: the Beast is
+     * 1920x1200 an eye, which is 16:10, and drawing 16:9 on it stretches the
+     * world sideways. The panel reports its own shape, so there is no reason to
+     * guess — the constant is only the fallback for a display that has not said
+     * yet.
+     */
+    @Volatile private var glassesEyeAspect = GLASSES_EYE_ASPECT
 
     /**
      * Whether the surface is on the glasses, whose per-eye shape is known, as
@@ -1315,10 +1326,37 @@ class WorkspaceRenderer(
      */
     @Volatile private var glassesPanel = false
 
-    /** Told by the Presentation, which is the thing that knows what it is on. */
-    fun setGlassesPanel(onGlasses: Boolean) {
+    /**
+     * Told by the workspace, which is the thing that knows what it is on.
+     *
+     * [eyeWidth] and [eyeHeight] are one eye's pixels — half the panel's width
+     * in side-by-side — and [fovDegrees] the vertical angle those pixels
+     * subtend. Both come from the display and the driver's model table rather
+     * than from a constant here, because the glasses differ: 50° over 16:9 on a
+     * Pro 2, 58° over 16:10 on a Beast.
+     */
+    fun setGlassesPanel(
+        onGlasses: Boolean,
+        eyeWidth: Int = 0,
+        eyeHeight: Int = 0,
+        fovDegrees: Float = 0f,
+    ) {
         glassesPanel = onGlasses
+        if (eyeWidth > 0 && eyeHeight > 0) {
+            glassesEyeAspect = eyeWidth.toFloat() / eyeHeight
+        }
+        if (fovDegrees > 0f) {
+            glassesFovDegrees = fovDegrees
+        }
     }
+
+    /**
+     * The vertical angle one eye spans, for glasses whose optics are known.
+     *
+     * Zero until told, which means "use the default" — the same 25.76° a Pro 2
+     * spans, which is what everything was built and checked against.
+     */
+    @Volatile private var glassesFovDegrees = 0f
 
     /**
      * Sets the viewport for one eye, or for the whole surface when [eye] is -1.

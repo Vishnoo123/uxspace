@@ -139,9 +139,7 @@ class WorkspaceActivity : Activity() {
         // centred band; a plain external display can use its whole height.
         val onGlasses = GlassesUsb.isConnected(this)
         WorkspaceController.setScreenBand(if (onGlasses) 0.83f else 1.0f)
-        // The glasses' per-eye shape is known and fixed; the surface's is
-        // whatever Android decided this time.
-        view.workspaceRenderer.setGlassesPanel(onGlasses)
+        describePanelToRenderer(view)
         // Drive the camera from the glasses' head pose, so the screens stay world-fixed.
         // The pose-stream watchdog inside HeadTracking flips the controller's
         // headTrackingActive flag on start/stop transitions, which (a) ungrays the FREE
@@ -292,8 +290,62 @@ class WorkspaceActivity : Activity() {
      */
     fun onDisplayChanged() {
         choosePreferredMode()
-        // A mode change moves the presentation deadline with it.
+        // A mode change moves the presentation deadline with it, and in and out
+        // of side-by-side it halves or doubles what one eye is.
         matchPredictionToDisplay()
+        surfaceView?.let(::describePanelToRenderer)
+    }
+
+    /**
+     * Tells the renderer what one eye of this panel is, in pixels and in
+     * degrees.
+     *
+     * Both used to be constants: 16:9 and the 25.76° a Pro 2 spans. That is
+     * right for the glasses this was built against and wrong for others, and
+     * the two errors are not equally forgivable. A wrong **angle** scales the
+     * world — everything a little large or a little small, which nobody
+     * notices without something to compare against. A wrong **shape** stretches
+     * it, and the Beast is genuinely 16:10, so drawing 16:9 on one would make
+     * every circle an oval.
+     *
+     * So the shape is read off the display, which knows it, and the angle comes
+     * from the driver's table keyed by USB product id — because a field of view
+     * is a property of lenses and there is nothing to read it from. Unknown
+     * glasses get their own shape and the Pro 2's angle, which is the
+     * forgivable half of the mistake, and the zoom control corrects the rest.
+     */
+    private fun describePanelToRenderer(view: WorkspaceSurfaceView) {
+        val onGlasses = GlassesUsb.isConnected(this)
+        val mode = hostDisplay.mode
+        // Side-by-side puts two eyes in one frame, so an eye is half of it.
+        val eyeWidth = if (WorkspaceController.isStereo) {
+            mode.physicalWidth / 2
+        } else {
+            mode.physicalWidth
+        }
+        val eyeHeight = mode.physicalHeight
+        val productId = GlassesUsb.attachedProductId(this)
+        val fov = NativeGlasses.fovForPanel(productId, eyeWidth, eyeHeight)
+
+        val info = FloatArray(4)
+        if (NativeGlasses.modelInfo(productId, info) == 0) {
+            android.util.Log.i(
+                TAG,
+                "panel: %dx%d an eye, %.1f° across the diagonal, %.1f° vertical%s".format(
+                    eyeWidth, eyeHeight, info[0], fov,
+                    if (info[3] > 0.5f) "" else " (from the datasheet, not measured)",
+                ),
+            )
+        } else {
+            android.util.Log.i(
+                TAG,
+                ("panel: %dx%d an eye, %.1f° vertical — glasses 0x%04X are not in the table, " +
+                    "so the angle is the Pro 2's and the shape is this panel's").format(
+                    eyeWidth, eyeHeight, fov, productId,
+                ),
+            )
+        }
+        view.workspaceRenderer.setGlassesPanel(onGlasses, eyeWidth, eyeHeight, fov)
     }
 
     /**

@@ -356,6 +356,31 @@ object NativeGlasses {
      */
     external fun panoFovForZoom(zoom: Float): Float
 
+    /**
+     * The vertical field of view to render at, in degrees, for these glasses
+     * and this panel.
+     *
+     * The two halves of the answer come from different places, deliberately.
+     * The panel's **shape** is read from the display, which knows it. The
+     * **angle** comes from a table keyed by USB product id, because nothing on
+     * the wire reports it and no sensor can see the virtual image — a field of
+     * view is a property of lenses.
+     *
+     * Glasses this build has never met get the Pro 2's angle with their own
+     * shape. That is wrong by a few degrees of scale rather than by a stretch,
+     * which is the mistake nobody notices instead of the one everybody does.
+     * The zoom control corrects the rest by hand.
+     */
+    external fun fovForPanel(productId: Int, eyeWidth: Int, eyeHeight: Int): Float
+
+    /**
+     * What is known about these glasses: `[diagonalFovDegrees, eyeWidth,
+     * eyeHeight, verified]`, where verified is 1 when the numbers were checked
+     * against hardware and 0 when they come from the manufacturer's published
+     * specifications. Returns 0 when the glasses are recognised, -1 when not.
+     */
+    external fun modelInfo(productId: Int, out: FloatArray): Int
+
     // Mesh projections --------------------------------------------------------
     //
     // Fisheye rigs ship the mapping itself rather than an equirectangular frame:

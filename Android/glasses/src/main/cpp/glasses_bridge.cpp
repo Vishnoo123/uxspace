@@ -71,7 +71,10 @@ int xr_pano_mesh(unsigned int rings, unsigned int sectors, float radius,
 int xr_pano_indices(unsigned int rings, unsigned int sectors, unsigned short *out, size_t cap);
 int xr_pano_uv(unsigned int layout, int eye, float *out);
 int xr_pano_mvp(float w, float x, float y, float z, float fov_y_deg, float aspect,
-                float *out);
+                float eye_offset, float *out);
+unsigned int xr_screen_vertex_count(unsigned int segments);
+int xr_screen_mesh(unsigned int segments, float distance, float width_deg, float aspect,
+                   float curvature, float *out, size_t cap_floats);
 float xr_pano_fov_for_zoom(float zoom);
 
 } // extern "C"
@@ -502,7 +505,7 @@ Java_com_uxspace_glasses_NativeGlasses_panoUvWindow(
 JNIEXPORT jint JNICALL
 Java_com_uxspace_glasses_NativeGlasses_panoViewProjection(
         JNIEnv *env, jobject, jfloat w, jfloat x, jfloat y, jfloat z, jfloat fovYDegrees,
-        jfloat aspect, jobject out) {
+        jfloat aspect, jfloat eyeOffset, jobject out) {
     if (out == nullptr) {
         return -1;
     }
@@ -511,7 +514,7 @@ Java_com_uxspace_glasses_NativeGlasses_panoViewProjection(
     if (ptr == nullptr || cap < static_cast<jlong>(16 * sizeof(float))) {
         return -1;
     }
-    return xr_pano_mvp(w, x, y, z, fovYDegrees, aspect, ptr);
+    return xr_pano_mvp(w, x, y, z, fovYDegrees, aspect, eyeOffset, ptr);
 }
 
 /// The vertical field of view a zoom factor corresponds to. Pure maths, no
@@ -626,6 +629,29 @@ Java_com_uxspace_glasses_NativeGlasses_meshCopy(
 JNIEXPORT void JNICALL
 Java_com_uxspace_glasses_NativeGlasses_meshFree(JNIEnv *, jobject, jlong handle) {
     xr_mesh_free(reinterpret_cast<XrMesh *>(handle));
+}
+
+/// Writes a screen standing in the room into a direct FloatBuffer, as an
+/// interleaved [x, y, z, u, v] triangle strip. Returns the vertex count, or -1.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_screenMesh(
+        JNIEnv *env, jobject, jint segments, jfloat distance, jfloat widthDegrees, jfloat aspect,
+        jfloat curvature, jobject out) {
+    if (out == nullptr) {
+        return -1;
+    }
+    auto *ptr = static_cast<float *>(env->GetDirectBufferAddress(out));
+    const jlong cap = env->GetDirectBufferCapacity(out);
+    if (ptr == nullptr || cap <= 0) {
+        return -1;
+    }
+    return xr_screen_mesh(static_cast<unsigned int>(segments), distance, widthDegrees, aspect,
+                          curvature, ptr, static_cast<size_t>(cap) / sizeof(float));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_screenVertexCount(JNIEnv *, jobject, jint segments) {
+    return static_cast<jint>(xr_screen_vertex_count(static_cast<unsigned int>(segments)));
 }
 
 } // extern "C"

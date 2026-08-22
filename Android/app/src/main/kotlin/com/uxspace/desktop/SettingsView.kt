@@ -927,20 +927,21 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(sectionLabel("Coverage"))
         addView(
             subLabel(
-                "VR180 footage covers the front half only, and is where most 3D " +
-                    "material comes from — two forward-facing lenses can be set a real " +
-                    "distance apart, a full-sphere rig cannot. Played as 360° it wraps " +
-                    "round the back at half scale.",
+                "Most video is an ordinary picture and belongs on a screen. A sphere " +
+                    "wraps one frame around the whole room; VR180 covers the front half " +
+                    "only, and is where most 3D material comes from — two forward-facing " +
+                    "lenses can be set a real distance apart, a full-sphere rig cannot.",
             ),
         )
         val coverage = LinearLayout(context).apply { orientation = HORIZONTAL }
         listOf(
-            "360° sphere" to NativeGlasses.PANO_EQUIRECT_360,
-            "180° VR180" to NativeGlasses.PANO_EQUIRECT_180,
+            "Screen" to NativeGlasses.PANO_FLAT,
+            "180°" to NativeGlasses.PANO_EQUIRECT_180,
+            "360°" to NativeGlasses.PANO_EQUIRECT_360,
         ).forEachIndexed { i, (label, value) ->
             coverage.addView(
                 pillButton(label) { WorkspaceController.setPanoramaProjection(value) },
-                weightedLp().apply { if (i == 0) marginEnd = dp(6) },
+                weightedLp().apply { if (i < 2) marginEnd = dp(6) },
             )
         }
         addView(coverage)

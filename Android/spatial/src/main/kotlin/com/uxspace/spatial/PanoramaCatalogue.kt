@@ -189,6 +189,7 @@ object PanoramaCatalogue {
     /** Human-readable name for a projection constant. */
     fun projectionLabel(projection: Int): String = when (projection) {
         NativeGlasses.PANO_EQUIRECT_180 -> "180°"
+        NativeGlasses.PANO_FLAT -> "screen"
         else -> "360°"
     }
 

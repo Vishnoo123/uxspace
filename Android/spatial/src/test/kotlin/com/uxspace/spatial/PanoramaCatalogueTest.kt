@@ -43,20 +43,33 @@ class PanoramaCatalogueTest {
     }
 
     @Test
-    fun `frame shape decides when the name says nothing`() {
-        // An equirectangular image is 360 degrees across and 180 down, so one
-        // eye's worth is 2:1. Stacking two makes it square; placing them side by
-        // side makes it 4:1.
-        assertEquals(NativeGlasses.PANO_MONO, PanoramaCatalogue.detectLayout("a.mp4", 3840, 1920))
+    fun `frame shape decides packing only where no picture takes that shape`() {
+        // The shape used to be trusted as though every frame were
+        // equirectangular — 2:1 for one eye — so anything narrower read as
+        // stacked, and a four-by-three film came out as over-under 3D.
+        assertEquals(
+            "a four-by-three film is not 3D",
+            NativeGlasses.PANO_MONO,
+            PanoramaCatalogue.detectLayout("a.mp4", 1440, 1080),
+        )
+        assertEquals(
+            "nor is a scope film",
+            NativeGlasses.PANO_MONO,
+            PanoramaCatalogue.detectLayout("a.mp4", 3840, 1608),
+        )
+        // Taller than square is a shape nothing is shot in; stacking two
+        // pictures is how it happens.
         assertEquals(
             NativeGlasses.PANO_OVER_UNDER,
-            PanoramaCatalogue.detectLayout("a.mp4", 3840, 3840),
+            PanoramaCatalogue.detectLayout("a.mp4", 3840, 4320),
         )
+        // Wider than the widest cinema format, likewise.
         assertEquals(
             NativeGlasses.PANO_SIDE_BY_SIDE,
             PanoramaCatalogue.detectLayout("a.mp4", 7680, 1920),
         )
     }
+
 
     @Test
     fun `unknown dimensions fall back to monoscopic`() {
@@ -108,15 +121,52 @@ class PanoramaCatalogueTest {
     }
 
     @Test
-    fun `unknown coverage falls back to the whole sphere`() {
-        // 360 is the commoner format and the kinder mistake: half the footage is
-        // still in front of you, where a sphere played as a hemisphere would
-        // hide most of it.
+    fun `unknown coverage falls back to a screen`() {
+        // A screen is what most video is, and a sphere is the expensive mistake:
+        // it takes one frame and wraps it round the entire room. So a panorama
+        // has to be shown rather than merely not ruled out.
         assertEquals(
-            NativeGlasses.PANO_EQUIRECT_360,
+            NativeGlasses.PANO_FLAT,
             PanoramaCatalogue.detectProjection("clip.mp4", NativeGlasses.PANO_MONO, 0, 0),
         )
     }
+
+    @Test
+    fun `a panorama has to show itself, and an ordinary film is a screen`() {
+        val mono = NativeGlasses.PANO_MONO
+        // One eye of a full sphere is 2:1 almost exactly; nothing else is.
+        assertEquals(
+            NativeGlasses.PANO_EQUIRECT_360,
+            PanoramaCatalogue.detectProjection("a.mp4", mono, 3840, 1920),
+        )
+        // Ordinary films cluster at 1.78 and 2.39 and land on a screen.
+        assertEquals(
+            NativeGlasses.PANO_FLAT,
+            PanoramaCatalogue.detectProjection("a.mp4", mono, 1920, 1080),
+        )
+        assertEquals(
+            NativeGlasses.PANO_FLAT,
+            PanoramaCatalogue.detectProjection("a.mp4", mono, 3840, 1608),
+        )
+        // A square frame is VR180 only when it also carries two eyes: nobody
+        // shoots a monoscopic hemisphere, but square flat video exists.
+        assertEquals(
+            NativeGlasses.PANO_EQUIRECT_180,
+            PanoramaCatalogue.detectProjection(
+                "a.mp4", NativeGlasses.PANO_SIDE_BY_SIDE, 7680, 3840,
+            ),
+        )
+        assertEquals(
+            NativeGlasses.PANO_FLAT,
+            PanoramaCatalogue.detectProjection("a.mp4", mono, 1080, 1080),
+        )
+        // And a name that says so is believed over any of it.
+        assertEquals(
+            NativeGlasses.PANO_EQUIRECT_360,
+            PanoramaCatalogue.detectProjection("beach_360.mp4", mono, 1920, 1080),
+        )
+    }
+
 
     @Test
     fun `projection labels name every constant`() {

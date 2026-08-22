@@ -214,6 +214,30 @@ object NativeGlasses {
         z: Float,
         fovYDegrees: Float,
         aspect: Float,
+        eyeOffset: Float,
+        out: java.nio.Buffer,
+    ): Int
+
+    /** Vertices [screenMesh] will write for this many segments. */
+    external fun screenVertexCount(segments: Int): Int
+
+    /**
+     * Writes a screen standing in the room into [out] as an interleaved
+     * `[x, y, z, u, v]` triangle strip. Returns the vertex count, or -1.
+     *
+     * [widthDegrees] is how wide the screen should *appear*, which is the thing
+     * a person has an opinion about; [distance] only decides how far away it
+     * feels. [aspect] is the picture's shape after the stereo split — a
+     * side-by-side film that is 3840×1080 on disc is 16:9 per eye.
+     * [curvature] runs from 0 for a plane to 1 for an arc every part of which is
+     * the same distance away.
+     */
+    external fun screenMesh(
+        segments: Int,
+        distance: Float,
+        widthDegrees: Float,
+        aspect: Float,
+        curvature: Float,
         out: java.nio.Buffer,
     ): Int
 
@@ -281,4 +305,10 @@ object NativeGlasses {
      * given a real interocular distance where a full-sphere rig cannot.
      */
     const val PANO_EQUIRECT_180: Int = 1
+
+    /**
+     * Not a panorama: an ordinary picture, shown on a screen standing in the
+     * room. What most video is, and what a sphere smears across the world.
+     */
+    const val PANO_FLAT: Int = 2
 }

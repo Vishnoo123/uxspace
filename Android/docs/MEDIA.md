@@ -314,20 +314,21 @@ right packing, and resumes where it stopped — without SMB code here.
 *Done when:* a video can be found, played, left and resumed without opening
 settings.
 
-### Phase 3 — Flat video on a screen in the room
+### Phase 3 — Flat video on a screen in the room ✓ built, unverified
 
-The largest remaining functional gap, and the reason the established players are
-used at all. Everything needed is present: a quad in space, a texture, head
-tracking.
+- `Projection::Flat`: a screen sized by the angle it subtends, at an adjustable
+  distance, curving from a plane to an arc every part of which is equidistant.
+- The default now, rather than a sphere: a panorama has to show itself, through
+  a name or a frame shape that ordinary pictures do not take.
+- Side-by-side and over-under 3D on the screen, with an eye offset — a screen
+  stands at a real distance, unlike a sphere, so each eye sees it from where
+  that eye is.
 
-- `Projection.Flat`: a rectangle at an adjustable distance and size, optionally
-  curved, replacing the sphere for ordinary video.
-- The default for anything whose aspect is not panoramic.
-- Side-by-side and over-under 3D on the flat screen, which is what most 3D films
-  are.
+Also fixed the packing heuristic, which read every frame as though it were
+equirectangular and so called any four-by-three film over-under 3D.
 
-*Done when:* an ordinary film plays on a large screen in a dark room and looks
-like a cinema rather than a smeared sphere.
+*Still to check on the glasses:* whether the default size and curvature are
+comfortable, and whether the eye offset places the screen where it should be.
 
 ### Phase 4 — The things that make it usable for an evening
 

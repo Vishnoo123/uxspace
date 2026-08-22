@@ -20,9 +20,15 @@ object FormatInference {
      *
      * The name comes first because it is the only place anyone ever *states* the
      * answer: `_TB`, `_SBS` and their variants are what cameras and editors
-     * write. The frame shape is a fallback, and a good one, because an
-     * equirectangular image has a known aspect and stacking two of them changes
-     * it predictably.
+     * write.
+     *
+     * The shape is a much weaker signal than it looks, and used to be trusted
+     * too far. It reads a frame as though it were equirectangular — 2:1 for one
+     * eye — so anything narrower looked stacked and anything wider looked
+     * side-by-side. A four-by-three film came out as over-under 3D. So the
+     * shape is only consulted where the frame is one that an ordinary picture
+     * does not take: much taller than it is wide, or much wider than any
+     * cinema format.
      */
     fun packingFor(name: String, width: Int, height: Int): Int {
         val lower = name.lowercase()
@@ -31,20 +37,33 @@ object FormatInference {
         if (width <= 0 || height <= 0) return NativeGlasses.PANO_MONO
         val aspect = width.toFloat() / height
         return when {
-            aspect < 1.5f -> NativeGlasses.PANO_OVER_UNDER
-            aspect > 3.0f -> NativeGlasses.PANO_SIDE_BY_SIDE
+            // Taller than square: nothing is shot that way, but stacking two
+            // pictures is.
+            aspect < TALLER_THAN_ANY_PICTURE -> NativeGlasses.PANO_OVER_UNDER
+            // Wider than the widest cinema format, which is about 2.76:1.
+            aspect > WIDER_THAN_ANY_PICTURE -> NativeGlasses.PANO_SIDE_BY_SIDE
             else -> NativeGlasses.PANO_MONO
         }
     }
 
     /**
-     * Whether the footage covers the whole sphere or only the front hemisphere.
+     * How much world the picture covers: a screen, a hemisphere or a sphere.
      *
-     * The frame shape settles this only sometimes: over-under VR180 is 1:2 where
-     * over-under 360 is 1:1, but side-by-side VR180 and monoscopic 360 are both
-     * 2:1 and indistinguishable. So the name comes first, and the full sphere is
-     * the fallback — commoner, and the kinder mistake, since half the footage is
-     * still in front of you.
+     * The default is a screen, and that is the important part. Most video is an
+     * ordinary picture, and playing one on a sphere smears a single frame across
+     * the whole world — the mistake this used to make for every film. So a
+     * panorama has to be *shown*, not merely not ruled out.
+     *
+     * Two things show it. A name that says so, which is what cameras and
+     * exporters write. Or a frame whose shape is characteristic: an
+     * equirectangular image covers 360° across and 180° down, so one eye's worth
+     * of a full sphere is 2:1 almost exactly, and one eye's worth of a
+     * hemisphere is square. Ordinary films cluster at 1.78 and 2.39 and land on
+     * neither.
+     *
+     * The square case additionally requires a stereo packing, because a
+     * monoscopic VR180 is not a thing anyone shoots — two forward-facing lenses
+     * are the whole point — whereas a square flat video is merely unusual.
      *
      * The frame must be divided by its [packing] before its shape means
      * anything, which is why this takes the packing rather than deriving it.
@@ -52,17 +71,21 @@ object FormatInference {
     fun projectionFor(name: String, packing: Int, width: Int, height: Int): Int {
         val lower = name.lowercase()
         if (VR180_MARKERS.any(lower::contains)) return NativeGlasses.PANO_EQUIRECT_180
-        if (width <= 0 || height <= 0) return NativeGlasses.PANO_EQUIRECT_360
+        if (PANORAMA_MARKERS.any(lower::contains)) return NativeGlasses.PANO_EQUIRECT_360
+        if (width <= 0 || height <= 0) return NativeGlasses.PANO_FLAT
+
         val eyeAspect = when (packing) {
             NativeGlasses.PANO_OVER_UNDER -> width.toFloat() / (height / 2f)
             NativeGlasses.PANO_SIDE_BY_SIDE -> (width / 2f) / height
             else -> width.toFloat() / height
         }
-        // One eye of a full sphere is 2:1; one eye of a hemisphere is square.
-        return if (eyeAspect < 1.5f) {
-            NativeGlasses.PANO_EQUIRECT_180
-        } else {
-            NativeGlasses.PANO_EQUIRECT_360
+        return when {
+            kotlin.math.abs(eyeAspect - 2f) < EQUIRECT_TOLERANCE ->
+                NativeGlasses.PANO_EQUIRECT_360
+            packing != NativeGlasses.PANO_MONO &&
+                kotlin.math.abs(eyeAspect - 1f) < EQUIRECT_TOLERANCE ->
+                NativeGlasses.PANO_EQUIRECT_180
+            else -> NativeGlasses.PANO_FLAT
         }
     }
 
@@ -101,6 +124,22 @@ object FormatInference {
         "left_right", "lr", "sbs", "side_by_side" -> NativeGlasses.PANO_SIDE_BY_SIDE
         else -> null
     }
+
+    /**
+     * How close an eye's aspect must be to 2:1 or 1:1 before it is taken as
+     * evidence of a panorama. Tight, because ordinary films sit at 1.78 and
+     * 2.39 and a loose bound would sweep them onto a sphere.
+     */
+    private const val EQUIRECT_TOLERANCE = 0.06f
+
+    /** No camera shoots taller than square; stacking two pictures does. */
+    private const val TALLER_THAN_ANY_PICTURE = 1.0f
+
+    /** Wider than Ultra Panavision, the widest format anyone shoots. */
+    private const val WIDER_THAN_ANY_PICTURE = 2.9f
+
+    private val PANORAMA_MARKERS =
+        listOf("360", "equirect", "spherical", "_vr.", "-vr.", "insta360", "theta")
 
     private val OVER_UNDER_MARKERS =
         listOf("_tb", "-tb", "_ou", "-ou", "overunder", "over-under", "topbottom", "top-bottom", "3dv")

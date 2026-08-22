@@ -160,6 +160,28 @@ class PanoramaLayer(private val context: Context) {
      * One drawable run of a file's mesh: its own buffer, its own primitive type.
      * The file stores the triangles expanded, so there is nothing to index.
      */
+    /** Vertices in the screen strip, or 0 when a sphere is being drawn instead. */
+    private var screenVertices = 0
+
+    /**
+     * How the screen stands. An angle rather than a size: "bigger" means a wider
+     * angle, not a larger object at an unknown distance.
+     */
+    @Volatile private var screenWidthDegrees = DEFAULT_SCREEN_WIDTH_DEG
+    @Volatile private var screenDistance = DEFAULT_SCREEN_DISTANCE
+    @Volatile private var screenCurvature = DEFAULT_SCREEN_CURVATURE
+
+    /** The decoded frame's own shape, updated when a track is read. */
+    @Volatile private var frameAspect = 16f / 9f
+
+    /**
+     * Half the interpupillary distance, in metres. Applied to a screen, which
+     * stands at a real distance in the room, and never to a sphere — see
+     * [NativeGlasses.panoViewProjection].
+     */
+    @Volatile private var halfIpdMetres = 0.0315f
+
+
     private class Run(val buffer: Int, val vertexCount: Int, val glMode: Int)
 
     /**
@@ -378,10 +400,22 @@ class PanoramaLayer(private val context: Context) {
      */
     fun draw(eye: Int, headW: Float, headX: Float, headY: Float, headZ: Float, aspect: Float) {
         val meshes = fileMeshes
+        val flat = meshes == null && screenVertices > 0
         if (!glReady || !isActive) return
-        if (meshes == null && indexCount == 0) return
+        if (meshes == null && indexCount == 0 && screenVertices == 0) return
 
-        NativeGlasses.panoViewProjection(headW, headX, headY, headZ, fovDegrees, aspect, mvpBytes)
+        // A screen stands at a real distance, so each eye sees it from where
+        // that eye is. A sphere does not: it is at a fixed radius with the same
+        // geometry for both, and displacing the camera inside it would invent
+        // parallax against a wall that is not there.
+        val eyeOffset = if (flat) {
+            if (eye == 0) -halfIpdMetres else halfIpdMetres
+        } else {
+            0f
+        }
+        NativeGlasses.panoViewProjection(
+            headW, headX, headY, headZ, fovDegrees, aspect, eyeOffset, mvpBytes,
+        )
         surfaceTexture?.getTransformMatrix(texMatrix)
         // A file that supplies one mesh per eye has already aimed each one at its
         // own half of the frame, so splitting it again would halve it twice.
@@ -424,6 +458,14 @@ class PanoramaLayer(private val context: Context) {
                 bindVertices(run.buffer)
                 GLES20.glDrawArrays(run.glMode, 0, run.vertexCount)
             }
+        } else if (flat) {
+            // The strip is built facing the viewer, but a screen is a single
+            // surface with nothing behind it — culling would only hide it if the
+            // winding were ever wrong, and showing nothing is worse than showing
+            // its back.
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            bindVertices(vertexBuffer)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, screenVertices)
         } else {
             bindVertices(vertexBuffer)
             GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, indexBuffer)
@@ -471,6 +513,7 @@ class PanoramaLayer(private val context: Context) {
             program = 0
         }
         indexCount = 0
+        screenVertices = 0
         glReady = false
     }
 
@@ -536,7 +579,60 @@ class PanoramaLayer(private val context: Context) {
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
 
         indexCount = indices
+        screenVertices = 0
         Log.i(TAG, "sphere uploaded: ${vertexFloats / VERTEX_FLOATS} vertices, $indices indices")
+        return true
+    }
+
+    /**
+     * Builds the screen an ordinary picture is shown on. GL thread.
+     *
+     * A triangle strip with no index buffer: a cylinder needs no tessellation
+     * vertically, and the columns are consecutive.
+     */
+    private fun uploadScreen(): Boolean {
+        val count = NativeGlasses.screenVertexCount(SCREEN_SEGMENTS)
+        if (count <= 0) {
+            Log.e(TAG, "driver rejected the screen")
+            return false
+        }
+        val bytes = ByteBuffer
+            .allocateDirect(count * VERTEX_FLOATS * Float.SIZE_BYTES)
+            .order(ByteOrder.nativeOrder())
+        // The picture's shape after the stereo split, not the frame's: a
+        // side-by-side film that is 3840x1080 on disc is 16:9 per eye, and the
+        // frame's own 32:9 would give a screen twice as wide as the picture.
+        val aspect = when (stereoLayout) {
+            NativeGlasses.PANO_SIDE_BY_SIDE -> frameAspect / 2f
+            NativeGlasses.PANO_OVER_UNDER -> frameAspect * 2f
+            else -> frameAspect
+        }
+        if (NativeGlasses.screenMesh(
+                SCREEN_SEGMENTS,
+                screenDistance,
+                screenWidthDegrees,
+                aspect,
+                screenCurvature,
+                bytes,
+            ) != count
+        ) {
+            Log.e(TAG, "driver could not fill the screen buffer")
+            return false
+        }
+
+        if (vertexBuffer == 0) {
+            val ids = IntArray(1)
+            GLES20.glGenBuffers(1, ids, 0)
+            vertexBuffer = ids[0]
+        }
+        bytes.position(0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBuffer)
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, bytes.capacity(), bytes, GLES20.GL_STATIC_DRAW)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        screenVertices = count
+        // The sphere's index buffer, if one was built, no longer applies.
+        indexCount = 0
+        Log.i(TAG, "screen: $count vertices, ${aspect}:1 across $screenWidthDegrees degrees")
         return true
     }
 
@@ -614,6 +710,15 @@ class PanoramaLayer(private val context: Context) {
                 "video ${format.width}x${format.height} ${format.sampleMimeType} " +
                     "stereoMode=${format.stereoMode}",
             )
+            if (format.width > 0 && format.height > 0) {
+                val measured = format.width.toFloat() / format.height
+                if (measured != frameAspect) {
+                    frameAspect = measured
+                    // A screen is cut to the picture's shape, so its size is not
+                    // known until the decoder reports one.
+                    meshDirty = true
+                }
+            }
             format.projectionData?.let(::adoptMeshProjection)
             containerLayout = when (format.stereoMode) {
                 C.STEREO_MODE_MONO -> NativeGlasses.PANO_MONO
@@ -770,6 +875,25 @@ class PanoramaLayer(private val context: Context) {
 
     private companion object {
         const val TAG = "UxSpace/Panorama"
+
+        /**
+         * Columns across the screen. Enough that a curved one shows no facets,
+         * and irrelevant to cost — a strip of a few hundred vertices, drawn once
+         * per eye.
+         */
+        const val SCREEN_SEGMENTS = 48
+
+        /** About the angle a cinema screen subtends from the middle of the stalls. */
+        const val DEFAULT_SCREEN_WIDTH_DEG = 45f
+
+        /** Far enough that the eyes relax, near enough not to feel painted on. */
+        const val DEFAULT_SCREEN_DISTANCE = 4f
+
+        /**
+         * Slightly curved by default: enough that the edges stay the same
+         * distance away, not so much that the picture looks bent.
+         */
+        const val DEFAULT_SCREEN_CURVATURE = 0.35f
 
         /**
          * Sphere tessellation. At 64 × 128 the flat facets are finer than the

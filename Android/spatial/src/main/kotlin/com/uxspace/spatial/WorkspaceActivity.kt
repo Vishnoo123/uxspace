@@ -75,6 +75,24 @@ class WorkspaceActivity : Activity() {
         fun show(context: Context, display: Display): Boolean = runCatching {
             val options = ActivityOptions.makeBasic().apply {
                 launchDisplayId = display.displayId
+                // The whole panel, and this is not a nicety.
+                //
+                // An extended desktop puts a launched activity in a freeform
+                // window — it is a desktop, so that is the reasonable default —
+                // and the workspace came up occupying a little over half the
+                // panel with Android's wallpaper and taskbar around it. On a
+                // screen you wear, unused panel is not wasted space but lost
+                // field of view: the picture is already only fifty degrees
+                // across, and a window covering half of it is a picture
+                // covering half a person's world.
+                //
+                // Launch bounds are the public way to say where a freeform
+                // window goes. Given the display's own bounds it goes
+                // everywhere, and [hideSystemBars] takes care of what would
+                // otherwise be drawn on top.
+                val bounds = android.graphics.Rect()
+                display.getRectSize(bounds)
+                launchBounds = bounds
             }
             context.startActivity(
                 Intent(context, WorkspaceActivity::class.java)
@@ -112,6 +130,10 @@ class WorkspaceActivity : Activity() {
         val view = WorkspaceSurfaceView(this)
         surfaceView = view
         setContentView(view)
+        // After the content view, not before: the window has no insets
+        // controller until there is a decor view to control, and asking early
+        // is a null dereference rather than a no-op.
+        hideSystemBars()
         WorkspaceController.register(view.workspaceRenderer)
         // On the VITURE glasses the field-of-view edges are hard to see, so render into a
         // centred band; a plain external display can use its whole height.
@@ -272,6 +294,43 @@ class WorkspaceActivity : Activity() {
         choosePreferredMode()
         // A mode change moves the presentation deadline with it.
         matchPredictionToDisplay()
+    }
+
+    /**
+     * Takes the status bar, the navigation bar and the caption off the panel.
+     *
+     * Every pixel of these glasses is one of fifty degrees, and a status bar
+     * across the top of them is a status bar across the top of the world. On a
+     * phone the same furniture costs a strip nobody was using; here it costs
+     * field of view, and it is showing the *phone's* notifications on a display
+     * that is meant to be somewhere else entirely.
+     *
+     * `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` rather than a hard hide, so they
+     * can still be summoned deliberately — the workspace has no business
+     * permanently confiscating the system's own affordances.
+     */
+    private fun hideSystemBars() {
+        window.setDecorFitsSystemWindows(false)
+        val controller = window.insetsController
+        if (controller == null) {
+            android.util.Log.w(TAG, "no insets controller; the system bars stay where they are")
+        }
+        controller?.let { controller ->
+            controller.hide(
+                android.view.WindowInsets.Type.statusBars()
+                    or android.view.WindowInsets.Type.navigationBars()
+                    or android.view.WindowInsets.Type.captionBar(),
+            )
+            controller.systemBarsBehavior =
+                android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        // A cutout on the phone is a notch; on a panel that reports none this
+        // is simply a statement that nothing may be inset.
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode =
+                android.view.WindowManager.LayoutParams
+                    .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
     }
 
     /**

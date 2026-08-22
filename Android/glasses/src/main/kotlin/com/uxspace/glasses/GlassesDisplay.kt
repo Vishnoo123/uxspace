@@ -29,6 +29,17 @@ object GlassesDisplay {
      */
     private const val UXSPACE_SCREEN_PREFIX = "uxspace-"
 
+    /**
+     * The stand-in panel's name, when the glasses are not attached.
+     *
+     * Kept here rather than imported, because this module knows nothing about
+     * the app that creates it — and the name is the whole contract between
+     * them. Deliberately outside [UXSPACE_SCREEN_PREFIX]: displays under that
+     * prefix are the app's own per-window ones, and one of those being mistaken
+     * for the glasses is a bug this file already carries a comment about.
+     */
+    private const val SIMULATED_NAME = "simulated-viture"
+
     /** The glasses' display, or `null` when they are not connected. */
     fun find(context: Context): Display? {
         val displayManager =
@@ -54,6 +65,12 @@ object GlassesDisplay {
         val glasses = displayManager
             .getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
             .firstOrNull { !it.name.startsWith(UXSPACE_SCREEN_PREFIX) }
+            // A stand-in only when there is nothing real. Real glasses always
+            // win: a simulation that quietly took over from working hardware
+            // would be indistinguishable from working hardware, and the one
+            // thing worse than no head tracking is head tracking that is not
+            // connected to a head.
+            ?: displayManager.displays.firstOrNull { it.name == SIMULATED_NAME }
         Log.i(TAG, "glasses display: ${glasses?.let { "id=${it.displayId} '${it.name}'" } ?: "none"}")
         return glasses
     }

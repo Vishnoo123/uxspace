@@ -117,6 +117,33 @@ const val EXTRA_DISPLAY_MODE = "com.uxspace.extra.DISPLAY_MODE"
  */
 const val EXTRA_RECENTRE = "com.uxspace.extra.RECENTRE"
 
+/**
+ * Debug-only intent extra that stands in for the glasses when none are
+ * attached: `0` off, `1` in 2D, `2` in side-by-side.
+ *
+ * Creates a trusted virtual display the size the panel really is and lets the
+ * driver simulate the head. What is *not* simulated is the phone — its
+ * gyroscope, its sensors, its volume keys, its scheduler and its GPU are the
+ * ones that will run this — so a session under it is a session on the target
+ * hardware minus the panel.
+ *
+ * Add [EXTRA_CAPTURE_TO] to photograph the result, which is the only way to see
+ * what the geometry did without a pair of glasses to put on.
+ */
+const val EXTRA_SIMULATE_GLASSES = "com.uxspace.extra.SIMULATE_GLASSES"
+
+/**
+ * Debug-only intent extra: write the stand-in panel's newest frame to this
+ * path.
+ *
+ * `screencap` will not photograph a virtual display, so the frame is taken from
+ * the ImageReader behind it instead.
+ */
+const val EXTRA_CAPTURE_TO = "com.uxspace.extra.CAPTURE_TO"
+
+/** Debug-only intent extra: what the simulated head does, 0 still, 1 turning. */
+const val EXTRA_SIMULATED_MOTION = "com.uxspace.extra.SIMULATED_MOTION"
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -326,9 +353,14 @@ class MainActivity : ComponentActivity() {
     private val privilegeListener: () -> Unit = {
         runOnUiThread {
             renderStatus()
-            if (PrivilegedService.state == State.READY && workspace == null) {
-                Log.i("UxSpace/Main", "helper became ready — looking for the glasses again")
-                syncGlasses()
+            if (PrivilegedService.state == State.READY) {
+                // A stand-in panel needs the helper, and the request for one
+                // almost always arrives before it is up.
+                applyStandIn()
+                if (workspace == null) {
+                    Log.i("UxSpace/Main", "helper became ready — looking for the glasses again")
+                    syncGlasses()
+                }
             }
         }
     }
@@ -630,6 +662,23 @@ class MainActivity : ComponentActivity() {
      */
     private fun applyDebugOverrides(intent: Intent) {
         if (!BuildConfig.DEBUG) return
+        intent.getIntExtra(EXTRA_SIMULATE_GLASSES, -1).takeIf { it in 0..2 }?.let { mode ->
+            requestedStandIn = mode
+            applyStandIn()
+        }
+        intent.getStringExtra(EXTRA_CAPTURE_TO)?.let { name ->
+            // A file name, not a path. An app may not write to the root of the
+            // shared storage on any Android this runs on, and a capture that
+            // fails on permissions looks exactly like a renderer that drew
+            // nothing — which cost a diagnosis. Its own external files
+            // directory it always owns, and adb can still pull from there.
+            val into = java.io.File(getExternalFilesDir(null), java.io.File(name).name)
+            // Retried, for the same reason the stand-in is: the panel has to
+            // exist, the workspace has to have been launched onto it, and a
+            // frame has to have been drawn, and those finish in an order that
+            // depends on how long the helper took.
+            captureWhenDrawn(into, 0)
+        }
         intent.getIntExtra(EXTRA_PANORAMA_PROJECTION, -1).takeIf { it in 0..3 }?.let {
             Log.i("UxSpace/Main", "debug: projection $it")
             WorkspaceController.setPanoramaProjection(it)
@@ -1077,6 +1126,83 @@ class MainActivity : ComponentActivity() {
             if (phoneScreenResting) pickup.arm()
         }
     }
+
+    /**
+     * The stand-in panel that has been asked for: -1 none, 0 off, 1 2D, 2 stereo.
+     *
+     * Remembered rather than acted on once, because the request usually arrives
+     * before the privileged helper is up — creating a trusted display needs it,
+     * and it takes seconds to come up, longer if it has to bootstrap itself
+     * over ADB. The same race that had the real glasses arriving too early.
+     */
+    private var requestedStandIn = -1
+
+    /**
+     * Creates or removes the stand-in, retrying until the helper can.
+     *
+     * Retried on a timer rather than driven by the helper's state changes.
+     * Listening for the change works only when there is one to hear: the helper
+     * can be READY already, become ready in between, or take seconds to
+     * bootstrap itself over ADB, and each of those orderings wants different
+     * code. Asking again every so often is right for all three and is the
+     * cheapest thing in this file.
+     */
+    private fun applyStandIn(attempt: Int = 0) {
+        when (requestedStandIn) {
+            0 -> {
+                Log.i("UxSpace/Main", "debug: putting the stand-in panel away")
+                SimulatedGlassesDisplay.hide()
+                requestedStandIn = -1
+            }
+            1, 2 -> {
+                val stereo = requestedStandIn == 2
+                if (PrivilegedService.state == State.READY &&
+                    SimulatedGlassesDisplay.show(stereo) != null
+                ) {
+                    Log.i("UxSpace/Main", "debug: standing in for the glasses (stereo=$stereo)")
+                    requestedStandIn = -1
+                } else if (attempt < STAND_IN_ATTEMPTS) {
+                    mainHandler.postDelayed({ applyStandIn(attempt + 1) }, STAND_IN_RETRY_MS)
+                    return
+                } else {
+                    Log.w("UxSpace/Main", "debug: the helper never became ready for a stand-in")
+                    requestedStandIn = -1
+                    return
+                }
+            }
+            else -> return
+        }
+        // A virtual display this process created does not reach the display
+        // listener, so the sync is asked for rather than waited on.
+        mainHandler.post(::syncGlasses)
+    }
+
+    /** Ten seconds of asking, which is longer than the helper has ever taken. */
+    private val STAND_IN_ATTEMPTS = 20
+    private val STAND_IN_RETRY_MS = 500L
+
+    /** Photographs the stand-in once there is something on it. */
+    private fun captureWhenDrawn(into: java.io.File, attempt: Int) {
+        mainHandler.postDelayed({
+            val file = SimulatedGlassesDisplay.current?.capture(into)
+            when {
+                file != null -> Log.i("UxSpace/Main", "debug: captured the panel to $file")
+                attempt < CAPTURE_ATTEMPTS -> captureWhenDrawn(into, attempt + 1)
+                else -> Log.w("UxSpace/Main", "debug: nothing was ever drawn on the stand-in")
+            }
+        }, CAPTURE_SETTLE_MS)
+    }
+
+    private val CAPTURE_ATTEMPTS = 12
+
+    /**
+     * How long to let a freshly-started workspace draw before photographing it.
+     *
+     * Long enough for a GL context, a first frame and — where a video is
+     * playing — a decoder to produce one. Shorter than that and the capture is
+     * of a black panel, which looks exactly like a bug that is not there.
+     */
+    private val CAPTURE_SETTLE_MS = 1500L
 
     private var workspaceServiceRunning = false
     private fun setWorkspaceServiceRunning(running: Boolean) {

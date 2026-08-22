@@ -15,6 +15,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests {
+            // android.util.Log is a stub in unit tests and throws by default.
+            // The classes under test log; the tests are not about the logging.
+            isReturnDefaultValues = true
+        }
+    }
 }
 
 kotlin {
@@ -34,4 +42,7 @@ dependencies {
     implementation(libs.media3.common)
 
     testImplementation(libs.junit)
+    // org.json ships with Android but is a stub in unit tests; this is the real
+    // implementation, so the Kodi provider's parsing can be tested on the JVM.
+    testImplementation(libs.json)
 }

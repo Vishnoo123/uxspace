@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import com.uxspace.glasses.NativeGlasses
+import com.uxspace.spatial.media.FormatInference
 
 /**
  * Finds 360° videos to play and works out how each one is packed.
@@ -124,32 +125,20 @@ object PanoramaCatalogue {
     }
 
     /**
-     * Works out how a frame packs its eyes, from the filename first and the shape
-     * of the frame second.
+     * Where each eye's image sits in the frame.
      *
-     * There is no metadata channel that carries this, so the convention lives in
-     * the filename — `_TB`, `_SBS` and their variants are what cameras and
-     * editors write. Failing that, the aspect ratio is a good tell: an
-     * equirectangular image covers 360° across and 180° down, so a monoscopic
-     * frame is 2:1. Stacking two of them makes it 1:1; putting them side by side
-     * makes it 4:1.
+     * One implementation, in [FormatInference], because the same question is
+     * asked from three places — the phone's library, a file handed over by
+     * another app, and a media centre's listing — and three answers that
+     * disagree would be worse than any one of them.
      */
-    fun detectLayout(name: String, width: Int, height: Int): Int {
-        val lower = name.lowercase()
-        OVER_UNDER_MARKERS.firstOrNull { lower.contains(it) }?.let {
-            return NativeGlasses.PANO_OVER_UNDER
-        }
-        SIDE_BY_SIDE_MARKERS.firstOrNull { lower.contains(it) }?.let {
-            return NativeGlasses.PANO_SIDE_BY_SIDE
-        }
-        if (width <= 0 || height <= 0) return NativeGlasses.PANO_MONO
-        val aspect = width.toFloat() / height
-        return when {
-            aspect < 1.5f -> NativeGlasses.PANO_OVER_UNDER
-            aspect > 3.0f -> NativeGlasses.PANO_SIDE_BY_SIDE
-            else -> NativeGlasses.PANO_MONO
-        }
-    }
+    fun detectLayout(name: String, width: Int, height: Int): Int =
+        FormatInference.packingFor(name, width, height)
+
+    /** Whether the footage covers the whole sphere or only the front hemisphere. */
+    fun detectProjection(name: String, layout: Int, width: Int, height: Int): Int =
+        FormatInference.projectionFor(name, layout, width, height)
+
 
     /**
      * Describes a video handed over from outside — a file manager, a gallery, a
@@ -197,33 +186,6 @@ object PanoramaCatalogue {
         )
     }
 
-    /**
-     * Whether a file covers the whole sphere or only the front hemisphere.
-     *
-     * Unlike frame packing, the shape of the frame gives this away only
-     * sometimes: over-under VR180 is 1:2 where over-under 360 is 1:1, but
-     * side-by-side VR180 and monoscopic 360 are both 2:1 and indistinguishable.
-     * So the name comes first, and 360 is the fallback — it is the commoner
-     * format, and it is the one that degrades more gracefully when guessed
-     * wrong, since half the footage is still in front of you.
-     */
-    fun detectProjection(name: String, layout: Int, width: Int, height: Int): Int {
-        val lower = name.lowercase()
-        if (VR180_MARKERS.any { lower.contains(it) }) return NativeGlasses.PANO_EQUIRECT_180
-        if (width <= 0 || height <= 0) return NativeGlasses.PANO_EQUIRECT_360
-        val eyeAspect = when (layout) {
-            NativeGlasses.PANO_OVER_UNDER -> width.toFloat() / (height / 2f)
-            NativeGlasses.PANO_SIDE_BY_SIDE -> (width / 2f) / height
-            else -> width.toFloat() / height
-        }
-        // One eye of a full sphere is 2:1; one eye of a hemisphere is square.
-        return if (eyeAspect < 1.5f) {
-            NativeGlasses.PANO_EQUIRECT_180
-        } else {
-            NativeGlasses.PANO_EQUIRECT_360
-        }
-    }
-
     /** Human-readable name for a projection constant. */
     fun projectionLabel(projection: Int): String = when (projection) {
         NativeGlasses.PANO_EQUIRECT_180 -> "180°"
@@ -236,12 +198,4 @@ object PanoramaCatalogue {
         NativeGlasses.PANO_SIDE_BY_SIDE -> "3D side-by-side"
         else -> "2D"
     }
-
-    private val OVER_UNDER_MARKERS =
-        listOf("_tb", "-tb", "_ou", "-ou", "overunder", "over-under", "topbottom", "top-bottom", "3dv")
-
-    private val SIDE_BY_SIDE_MARKERS =
-        listOf("_sbs", "-sbs", "_lr", "-lr", "sidebyside", "side-by-side", "3dh")
-
-    private val VR180_MARKERS = listOf("vr180", "_180", "-180", "180x180", "half-sphere")
 }

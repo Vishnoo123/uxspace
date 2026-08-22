@@ -38,6 +38,34 @@ object NativeGlasses {
     // Gen1/Gen2 head tracking (host-side IMU) --------------------------------
 
     external fun openImu(): Int
+
+    /**
+     * Whether this build can run with no glasses attached.
+     *
+     * Asked rather than assumed, so a build without the simulation says so
+     * instead of failing to open something that looks like it should have
+     * opened.
+     */
+    external fun hasSimulation(): Boolean
+
+    /**
+     * Opens a tracker with nothing on the other end of the cable.
+     *
+     * Everything above the wire runs against it — the reader thread, the ring,
+     * recentring, rate estimation, prediction, and every command the host sends
+     * — and what it answers is what the hardware was measured answering, down
+     * to the 118.9 Hz pose rate and the display modes the panel really offers
+     * in each of its own modes.
+     *
+     * The glasses are one cable and one battery. This is how the rest of the
+     * work carries on when either runs out, and how the cases hardware cannot
+     * be asked for get tested: a head turning at exactly 45 degrees a second,
+     * a pose stream that dies mid-session.
+     *
+     * [motion] picks what the simulated head does: 0 still, 1 turning steadily,
+     * 2 turning and then stopping.
+     */
+    external fun openSimulatedImu(motion: Int): Int
     external fun closeImu(): Int
 
     // Native-DOF devices (on-glasses tracking) -------------------------------
@@ -371,6 +399,24 @@ object NativeGlasses {
      * without anybody editing a constant.
      */
     external fun libraryCalibrate()
+
+    /**
+     * Measures again, because the machine may have become a different one.
+     *
+     * A phone on a charger and a phone at eight per cent with the battery saver
+     * on schedule differently and are willing to run at different speeds, so a
+     * plan measured under one of them is a statement about that one. Worth
+     * re-asking whenever the power situation changes.
+     *
+     * On the hardware this was written for the answer does not in fact move —
+     * measured both ways, within a few per cent — which was worth finding out
+     * rather than assuming in either direction. The re-measurement stays
+     * because that is a fact about one phone.
+     *
+     * Returns at once; the previous answer stays in force until the new one
+     * lands, and calls arriving while a measurement is running are dropped.
+     */
+    external fun libraryRecalibrate()
 
     /**
      * Writes `[threshold, threads]` — what that measurement decided, or

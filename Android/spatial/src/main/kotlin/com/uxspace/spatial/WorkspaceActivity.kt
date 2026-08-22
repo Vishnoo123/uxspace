@@ -1,7 +1,9 @@
 package com.uxspace.spatial
 
-import android.app.Presentation
+import android.app.Activity
+import android.app.ActivityOptions
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.Display
 import android.view.WindowManager
@@ -9,38 +11,103 @@ import com.uxspace.glasses.GlassesUsb
 import com.uxspace.glasses.HeadTracking
 
 /**
- * Hosts the workspace on the VITURE glasses.
+ * Hosts the workspace on the VITURE glasses, as an activity living on the
+ * glasses' own display.
  *
- * A [Presentation] is a window bound to a specific [Display]; showing it on the glasses'
- * display takes that display over from mirroring, so the glasses show the 3D workspace while
- * the phone keeps showing the control panel — two independent screens, no DeX required.
+ * ## Why an activity and not a Presentation
+ *
+ * A [android.app.Presentation] is the textbook way to put something on a second
+ * screen, and it is the wrong tool here. A Presentation is a window belonging
+ * to an activity on the *phone's* display, borrowed onto another one; the
+ * phone's screen going to sleep therefore takes the workspace with it. That is
+ * the opposite of what these glasses are for, where the phone is meant to go
+ * dark in a pocket while the glasses carry on.
+ *
+ * Android will not have it either. When the phone drives an external display as
+ * an extended desktop — its own wallpaper, its own shade, its own display and
+ * power group — WindowManager refuses a Presentation outright: *"Attempted to
+ * add presentation window to a non-suitable display."* The display is a desktop
+ * now, not a screen to be borrowed.
+ *
+ * So the workspace is an activity, launched onto that display and belonging to
+ * it. The two consequences are exactly the ones wanted. The phone's screen is
+ * in a different power group and can sleep, lock, or be switched off without
+ * touching the glasses. And the glasses are held awake on their own, by this
+ * window's [WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON], which acquires a
+ * wake lock against their power group and nobody else's.
  */
-class WorkspacePresentation(
-    outerContext: Context,
-    display: Display,
-) : Presentation(outerContext, display) {
+class WorkspaceActivity : Activity() {
 
-    private companion object {
-        const val TAG = "UxSpace/Presentation"
+    companion object {
+        private const val TAG = "UxSpace/Workspace"
 
         /** What one eye of the panel is. */
-        const val PANEL_ASPECT = 16f / 9f
-        const val PANEL_HEIGHT = 1080
+        private const val PANEL_ASPECT = 16f / 9f
+        private const val PANEL_HEIGHT = 1080
+
+        /**
+         * The workspace, while one is running.
+         *
+         * An activity on another display cannot be held as a field by whoever
+         * asked for it — it is started by intent and Android owns it — so it
+         * publishes itself here. Single-instance, so there is never more than
+         * one, and null between sessions.
+         */
+        @Volatile
+        var current: WorkspaceActivity? = null
+            private set
+
+        /**
+         * Puts the workspace on [display].
+         *
+         * Returns false when the launch is refused, which is not fatal and not
+         * rare: the display can appear a moment before it will accept an
+         * activity, and the next attempt succeeds.
+         */
+        fun show(context: Context, display: Display): Boolean = runCatching {
+            val options = ActivityOptions.makeBasic().apply {
+                launchDisplayId = display.displayId
+            }
+            context.startActivity(
+                Intent(context, WorkspaceActivity::class.java)
+                    // Its own task on its own display, and not one the phone's
+                    // recents should offer to bring back onto the phone.
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION),
+                options.toBundle(),
+            )
+            true
+        }.getOrElse {
+            android.util.Log.w(TAG, "the glasses would not take the workspace yet: ${it.message}")
+            false
+        }
     }
 
     private var surfaceView: WorkspaceSurfaceView? = null
     private var headTracking: HeadTracking? = null
 
+    /** The display this is running on. Never the phone's. */
+    private val hostDisplay: Display
+        get() = display ?: windowManager.defaultDisplay
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val view = WorkspaceSurfaceView(context)
+        current = this
+        // Holds *this* display awake. In an extended desktop the glasses are
+        // their own power group, so this keeps them lit without keeping the
+        // phone lit, which is the whole point of the arrangement.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // The phone locking must not take the workspace down with it. Someone
+        // wearing the glasses has every reason to lock the phone and put it
+        // away, and that is not a reason to stop drawing.
+        setShowWhenLocked(true)
+        val view = WorkspaceSurfaceView(this)
         surfaceView = view
         setContentView(view)
         WorkspaceController.register(view.workspaceRenderer)
         // On the VITURE glasses the field-of-view edges are hard to see, so render into a
         // centred band; a plain external display can use its whole height.
-        val onGlasses = GlassesUsb.isConnected(context)
+        val onGlasses = GlassesUsb.isConnected(this)
         WorkspaceController.setScreenBand(if (onGlasses) 0.83f else 1.0f)
         // The glasses' per-eye shape is known and fixed; the surface's is
         // whatever Android decided this time.
@@ -51,7 +118,7 @@ class WorkspacePresentation(
         // toggle in the toolbars and (b) auto-reverts to PINNED when DOF dies.
         val renderer = view.workspaceRenderer
         headTracking = HeadTracking(
-            context,
+            this,
             onPose = { w, x, y, z -> renderer.setHeadPose(w, x, y, z) },
             onPosition = { x, y, z -> renderer.setHeadPosition(x, y, z) },
             use6Dof = { WorkspaceController.carina6Dof },
@@ -102,7 +169,7 @@ class WorkspacePresentation(
         // would be chosen by size, then thrown away scaling down to a panel that
         // is 1920x1080 per eye.
         val targetAspect = if (stereo) 2f * PANEL_ASPECT else PANEL_ASPECT
-        val wanted = display.supportedModes
+        val wanted = hostDisplay.supportedModes
             .filter { it.physicalHeight >= PANEL_HEIGHT }
             .filter {
                 // Only a mode the panel can show as it stands. A 3840x2160 mode
@@ -121,24 +188,24 @@ class WorkspacePresentation(
                 ),
             )
 
-        val current = display.mode
+        val currentMode = hostDisplay.mode
         if (wanted == null) {
             // Nothing on offer fits. Withdrawing any earlier request matters more
             // than making a new one: the stored preference was chosen from a list
             // the panel has since replaced.
             android.util.Log.i(TAG, "no mode ${PANEL_HEIGHT} high on offer; clearing the request")
-            WorkspaceController.requestDisplayMode(display.displayId, 0, 0, 0f)
+            WorkspaceController.requestDisplayMode(hostDisplay.displayId, 0, 0, 0f)
             return
         }
-        if (wanted.modeId == current.modeId) return
+        if (wanted.modeId == currentMode.modeId) return
         android.util.Log.i(
             TAG,
             "asking for ${wanted.physicalWidth}x${wanted.physicalHeight} " +
                 "@ ${wanted.refreshRate} Hz (display is on " +
-                "${current.physicalWidth}x${current.physicalHeight})",
+                "${currentMode.physicalWidth}x${currentMode.physicalHeight})",
         )
         WorkspaceController.requestDisplayMode(
-            display.displayId,
+            hostDisplay.displayId,
             wanted.physicalWidth,
             wanted.physicalHeight,
             wanted.refreshRate,
@@ -179,7 +246,7 @@ class WorkspacePresentation(
         // *then*, and it is about to offer a different one. Leaving a stale
         // preference in place is how the display ends up in a mode nobody
         // currently wants.
-        WorkspaceController.requestDisplayMode(display.displayId, 0, 0, 0f)
+        WorkspaceController.requestDisplayMode(hostDisplay.displayId, 0, 0, 0f)
         WorkspaceController.setPanelDisplayMode(wanted)
         return true
     }
@@ -193,8 +260,7 @@ class WorkspacePresentation(
      * makes every viewport half as wide as it should be and the world twice as
      * large. Nothing looked again, because the only check ran once at startup.
      */
-    override fun onDisplayChanged() {
-        super.onDisplayChanged()
+    fun onDisplayChanged() {
         choosePreferredMode()
     }
 
@@ -235,7 +301,18 @@ class WorkspacePresentation(
         super.onStop()
     }
 
-    override fun dismiss() {
+    /**
+     * Takes the workspace down. Named for what callers want; the teardown itself
+     * happens in [onDestroy], because an activity may also be finished by the
+     * system and that must clean up just as thoroughly.
+     */
+    fun dismiss() = finish()
+
+    /** Whether the workspace is up. Kept for the callers that used to ask a dialog. */
+    val isShowing: Boolean
+        get() = !isFinishing && !isDestroyed
+
+    override fun onDestroy() {
         headTracking?.stop()
         headTracking = null
         WorkspaceController.headTrackingActive = false
@@ -253,6 +330,7 @@ class WorkspacePresentation(
             view.onPause()
         }
         surfaceView = null
-        super.dismiss()
+        if (current === this) current = null
+        super.onDestroy()
     }
 }

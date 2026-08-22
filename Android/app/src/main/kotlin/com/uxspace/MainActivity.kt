@@ -35,7 +35,6 @@ import com.uxspace.privileged.PairingNotifier
 import com.uxspace.privileged.PrivilegedService
 import com.uxspace.privileged.PrivilegedService.State
 import com.uxspace.spatial.WorkspaceController
-import com.uxspace.spatial.WorkspacePresentation
 import com.uxspace.spatial.WorkspaceRenderer
 
 /**
@@ -123,16 +122,30 @@ class MainActivity : ComponentActivity() {
     private lateinit var binding: ActivityMainBinding
 
     /**
-     * Holds the phone's screen awake and black while the glasses are in use.
+     * Keeps the phone's screen awake and black, for whoever asks for it.
      *
-     * The phone sleeping takes the external display with it, so it cannot be
-     * allowed to; a black panel at minimum brightness is the next best thing,
-     * and on an OLED it is nearly as good as off.
+     * It used to be the answer to a problem that no longer exists: the phone
+     * sleeping took the glasses' display with it, so the screen had to stay on,
+     * and black was the cheapest way to have it on. On an extended desktop the
+     * glasses are their own display group and the phone may simply sleep, which
+     * is cheaper than any shade of black.
+     *
+     * It is kept because a lit-but-black screen and a sleeping one are not the
+     * same thing to use: a black one wakes on the first touch, where a sleeping
+     * one wants a press or a pick-up first. Off by default; see [PhonePickup]
+     * for what happens instead.
      */
     private val screenBlanker by lazy { PhoneScreenBlanker(this) }
 
-    /** The workspace shown on the glasses, while they are connected. */
-    private var presentation: WorkspacePresentation? = null
+    /**
+     * The workspace, while one is running.
+     *
+     * Read through the activity's own registry rather than held here: it lives
+     * on the glasses' display and Android owns its lifetime, so a field here
+     * would go stale the moment the system finished it.
+     */
+    private val workspace: com.uxspace.spatial.WorkspaceActivity?
+        get() = com.uxspace.spatial.WorkspaceActivity.current
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -187,7 +200,7 @@ class MainActivity : ComponentActivity() {
             // A display that changed mode without changing identity keeps its
             // Presentation, so syncGlasses does nothing — but the mode it is now
             // in may not be the one the panel shows.
-            presentation?.onDisplayChanged()
+            workspace?.onDisplayChanged()
         }
     }
 
@@ -313,7 +326,7 @@ class MainActivity : ComponentActivity() {
     private val privilegeListener: () -> Unit = {
         runOnUiThread {
             renderStatus()
-            if (PrivilegedService.state == State.READY && presentation == null) {
+            if (PrivilegedService.state == State.READY && workspace == null) {
                 Log.i("UxSpace/Main", "helper became ready — looking for the glasses again")
                 syncGlasses()
             }
@@ -354,6 +367,11 @@ class MainActivity : ComponentActivity() {
         // an assumption, so a faster phone gets to disagree with it. Returns
         // immediately; nothing waits for the answer.
         com.uxspace.glasses.NativeGlasses.libraryCalibrate()
+        registerReceiver(powerStateReceiver, android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        })
         // DO NOT add FLAG_NOT_FOCUSABLE here, and do NOT make this window hold input
         // focus by any other means (e.g. Pointer Capture). This activity sits on
         // display 0; the workspace + launched apps live on secondary/glasses displays.
@@ -703,8 +721,8 @@ class MainActivity : ComponentActivity() {
                 // with the prior SDK session bound to a USB device the kernel just unbound,
                 // so a plain retry would early-out on started=true. Non-VITURE attaches just
                 // need the cheap retry (covers the DisplayPort-before-IMU enumeration race).
-                if (dev?.vendorId == VITURE_VENDOR_ID) presentation?.restartHeadTracking()
-                else presentation?.retryHeadTracking()
+                if (dev?.vendorId == VITURE_VENDOR_ID) workspace?.restartHeadTracking()
+                else workspace?.retryHeadTracking()
             } else {
                 Log.i("UxSpace/Main", "USB attach ignored — head tracking already live")
             }
@@ -749,7 +767,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun attemptReconnectDof() {
         if (WorkspaceController.headTrackingActive) return
-        val pres = presentation
+        val pres = workspace
         if (pres == null) {
             Toast.makeText(this, "No glasses connected", Toast.LENGTH_SHORT).show()
             return
@@ -775,7 +793,7 @@ class MainActivity : ComponentActivity() {
         WorkspaceController.announceInView("Reconnecting glasses…", DOF_RECONNECT_TIMEOUT_MS)
         PrivilegedService.ensureRunning()
         syncGlasses()
-        presentation?.restartHeadTracking()
+        workspace?.restartHeadTracking()
         mainHandler.removeCallbacks(dofReconnectOutcome)
         mainHandler.postDelayed(dofReconnectOutcome, DOF_RECONNECT_TIMEOUT_MS)
     }
@@ -887,10 +905,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(powerStateReceiver) }
         displayManager().unregisterDisplayListener(displayListener)
         runCatching { inputManager().unregisterInputDeviceListener(keyboardPresenceListener) }
-        presentation?.dismiss()
-        presentation = null
+        workspace?.dismiss()
         setWorkspaceServiceRunning(false)
         PrivilegedService.removeListener(privilegeListener)
         WorkspaceController.removeRecordingListener(recordingListener)
@@ -915,51 +933,53 @@ class MainActivity : ComponentActivity() {
         binding.zoomHud.postDelayed(hudHideRunnable, ZOOM_HUD_HIDE_MS)
     }
 
+    /**
+     * Re-measures how work should be split whenever the machine may have become
+     * a different machine.
+     *
+     * A phone on a charger and a phone at eight per cent with the battery saver
+     * on are not the same computer: they schedule differently and are willing
+     * to run at different speeds. So a plan measured under one of them is a
+     * statement about that one, and the charger going in is reason enough to
+     * ask again.
+     *
+     * Measured both ways on this hardware, the answer does not actually move —
+     * fifty-six nanoseconds an entry on battery against fifty-nine on mains,
+     * and four milliseconds to start eight threads either way. That was worth
+     * finding out rather than assuming in either direction, and it is why this
+     * is cheap insurance rather than a fix for something.
+     */
+    private val powerStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            Log.i("UxSpace/Main", "power state changed (${intent?.action}) — measuring again")
+            com.uxspace.glasses.NativeGlasses.libraryRecalibrate()
+        }
+    }
+
     private fun displayManager(): DisplayManager =
         getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
     /** Show the workspace on the glasses while they are connected; refresh the active scene. */
     private fun syncGlasses() {
         val display = GlassesDisplay.find(this)
-        // Before anything else, and whether or not the workspace comes up: the
-        // glasses are attached, so the phone must not fall asleep. Doing this
-        // first is the whole point — see [keepPhoneScreenAwake].
-        keepPhoneScreenAwake(display != null)
+        // Saves the phone's panel without losing the phone — see [restPhoneScreen].
+        restPhoneScreen(display != null)
         if (display != null) {
-            val current = presentation
-            if (current == null || !current.isShowing ||
-                current.display.displayId != display.displayId
-            ) {
-                current?.dismiss()
-                presentation = try {
-                    WorkspacePresentation(this, display).also { it.show() }
-                } catch (e: android.view.WindowManager.BadTokenException) {
-                    // Common during a glasses connect/disconnect race — the display
-                    // briefly exists but isn't trusted yet; the next syncGlasses retry
-                    // succeeds. Don't log a full stack trace as if it were a crash.
-                    Log.w("UxSpace/Main", "presentation rejected (display not trusted yet): ${e.message}")
-                    null
-                } catch (e: android.view.WindowManager.InvalidDisplayException) {
-                    reportDisplayRefused(e)
-                    null
-                } catch (e: Exception) {
-                    Log.e("UxSpace/Main", "could not show workspace on the glasses", e)
-                    null
-                }
+            val current = workspace
+            if (current == null || !current.isShowing) {
+                // The workspace belongs to the glasses' display, so it is
+                // launched onto it rather than borrowed from this one. The
+                // launch is refused for a while after the display appears; the
+                // display listener calls back and the next attempt takes.
+                com.uxspace.spatial.WorkspaceActivity.show(this, display)
             }
             // Foreground service brackets the glasses session — its onDestroy is the
             // safety net that force-stops launched apps if the activity is taken away
-            // without the presentation's own dismiss cleanup running first.
-            setWorkspaceServiceRunning(presentation != null)
-            if (WorkspaceSettings.blankPhoneScreen()) {
-                screenBlanker.setBlanked(presentation != null)
-            }
+            // without the workspace's own teardown running first.
+            setWorkspaceServiceRunning(true)
         } else {
-            presentation?.dismiss()
-            presentation = null
+            workspace?.dismiss()
             setWorkspaceServiceRunning(false)
-            screenBlanker.setBlanked(false)
-            keepPhoneScreenAwake(false)
         }
         renderStatus()
     }
@@ -1004,57 +1024,58 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Holds the phone's screen awake for as long as the glasses are attached.
+     * Rests the phone's screen while the glasses are worn, without losing the
+     * phone.
      *
-     * The phone's screen going to sleep takes the external display with it, and
-     * that is not recoverable from where it leaves you: the workspace lives in
-     * a [android.app.Presentation], a Presentation needs a display, and the
-     * display is gone. So the screen has to be held **before** the workspace
-     * exists, not once it does.
+     * Two things have to be true at once and they pull against each other. The
+     * phone should not be burning a 6.3-inch OLED that nobody is looking at,
+     * out of a battery that is also powering the glasses. And it must stay
+     * controllable, because it is the trackpad and the thing whose motion aims
+     * the pointer.
      *
-     * Tying this to the presentation instead — which is what it did first — is
-     * a deadlock with an obvious shape once seen. Screen sleeps, display dies,
-     * presentation cannot be built, so the flag is never set, so the screen is
-     * free to sleep. Attaching the glasses is the condition; whether the
-     * workspace came up is not.
+     * Letting it sleep satisfies the first and fails the second, and it failed
+     * it in exactly the way that matters: the glasses were on, the phone was
+     * picked up, its screen stayed dark, and the natural next move was to press
+     * the power button — which is a *global* sleep that takes every display
+     * with it, the glasses included. A wake lock cannot veto that; it is an
+     * explicit instruction to stop.
      *
-     * This does not defeat the battery saver, and is not meant to. It stops the
-     * *timeout*; a phone that shuts its screen off because it is nearly flat is
-     * telling the truth, and the answer to that is a charger — see
-     * [reportPowerSaving].
+     * So the screen stays on, black, at the lowest brightness a window may ask
+     * for. On this OLED that is nearly as cheap as off, and a touch brings it
+     * straight back, which is the one wake path no power policy can switch off.
+     *
+     * [PhonePickup] is armed too, and is a bonus rather than the mechanism.
+     * Significant motion is an optional sensor, and `optional_sensors_disabled`
+     * is part of the battery saver's policy — so it stops working precisely
+     * when the phone is trying hardest to save power, which is when it would
+     * have been most useful. Something that fails under load is not something a
+     * control path may depend on.
      */
-    private fun keepPhoneScreenAwake(awake: Boolean) {
-        if (awake == screenHeldAwake) return
-        screenHeldAwake = awake
-        if (awake) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            reportPowerSaving()
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+    private fun restPhoneScreen(glassesAttached: Boolean) {
+        if (glassesAttached == phoneScreenResting) return
+        phoneScreenResting = glassesAttached
+        screenBlanker.setBlanked(glassesAttached)
+        pickup.let { if (glassesAttached && it.isSupported) it.arm() else it.disarm() }
     }
 
-    private var screenHeldAwake = false
+    private var phoneScreenResting = false
 
-    /**
-     * Says so in the log when the battery saver is on, because it changes what
-     * the glasses do and nothing else says why.
-     *
-     * The saver turns on by itself at a battery level the owner chose, and its
-     * policy includes quick doze — the screen goes off and the device drops
-     * straight into idle rather than lingering. Holding the screen on postpones
-     * that, and on a phone that is also powering a pair of glasses from its own
-     * battery it postpones it into a flat battery. Worth a line that names the
-     * cause, so a display that went dark is not mistaken for a bug in here.
-     */
-    private fun reportPowerSaving() {
-        val power = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
-        if (!power.isPowerSaveMode) return
-        Log.w(
-            "UxSpace/Main",
-            "battery saver is on: the screen is being held awake, but the phone " +
-                "is also powering the glasses. Plug in a charger.",
-        )
+    // The type is written out because the callback re-arms the very thing being
+    // declared, and inference cannot chase its own tail.
+    private val pickup: PhonePickup by lazy {
+        PhonePickup(this) {
+            // Only worth doing if it is actually asleep. Injecting a wake key
+            // into an awake phone is harmless but resets its screen timeout,
+            // which is the opposite of the point.
+            val power = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            if (power?.isInteractive == false) {
+                Log.i("UxSpace/Main", "picked up — waking the phone for the trackpad")
+                PrivilegedService.key(android.view.Display.DEFAULT_DISPLAY, KeyEvent.KEYCODE_WAKEUP)
+            }
+            // One-shot sensor: it disarmed itself by firing. Arm it again for
+            // the next time the phone is put down and picked up.
+            if (phoneScreenResting) pickup.arm()
+        }
     }
 
     private var workspaceServiceRunning = false
@@ -1088,7 +1109,7 @@ class MainActivity : ComponentActivity() {
      * glasses are connected, and populate the wizard with its current step.
      */
     private fun renderStatus() {
-        val glassesShowing = presentation?.isShowing == true
+        val glassesShowing = workspace?.isShowing == true
         when {
             PrivilegedService.state != State.READY -> showWizard()
             !glassesShowing -> showScene(showWizard = false, showWaiting = true)

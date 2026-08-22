@@ -1,2 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!--
+          The workspace, on the glasses' own display.
+
+          Declared here rather than in the app because the class is here, and
+          because everything about it is a property of the workspace rather than
+          of whatever hosts it.
+
+          singleInstance: there is one workspace and it belongs to one display.
+          A second instance would register a second renderer with the controller
+          and both would draw.
+
+          resizeableActivity: required before Android will launch an activity
+          onto a secondary display at all.
+
+          configChanges: the glasses renegotiate their video link whenever the
+          panel changes between 2D and side-by-side, which arrives here as a
+          size and density change. Being recreated for it would tear down the GL
+          context and the head-tracking session in the middle of the switch,
+          which is the one moment they must survive.
+
+          excludeFromRecents: the phone's recents list offers to bring a task
+          back onto the phone's screen, and this task has no business there.
+
+          showOnLockScreen / turnScreenOn: the phone is meant to lock and go dark
+          while the glasses carry on. The workspace has to keep drawing through
+          that, and must not drag the phone's screen back on when it does.
+        -->
+        <activity
+            android:name="com.uxspace.spatial.WorkspaceActivity"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:resizeableActivity="true"
+            android:excludeFromRecents="true"
+            android:showOnLockScreen="true"
+            android:turnScreenOn="false"
+            android:noHistory="false"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|uiMode|touchscreen" />
+    </application>
+</manifest>

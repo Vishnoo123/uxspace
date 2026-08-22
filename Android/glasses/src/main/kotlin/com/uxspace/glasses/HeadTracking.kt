@@ -37,6 +37,17 @@ class HeadTracking(
      * lighter, orientation-only path. Defaults to 3DOF when not supplied.
      */
     private val use6Dof: () -> Boolean = { false },
+    /**
+     * Whether to run against simulated glasses when none are attached.
+     *
+     * Off by default, and deliberately so: a simulated pose stream that started
+     * itself because a cable was loose would look exactly like working glasses,
+     * and head tracking that is not connected to a head is worse than none.
+     * Asked for explicitly, by a debug build or a test.
+     */
+    private val simulate: Boolean = false,
+    /** What the simulated head does: 0 still, 1 turning, 2 turning then stopping. */
+    private val simulatedMotion: Int = 0,
 ) {
     private val appContext = context.applicationContext
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "uxspace-tracking") }
@@ -132,6 +143,7 @@ class HeadTracking(
             // genuine start() preserve the (spent) retry count instead of resetting it,
             // permanently disabling auto-retry for the session.
             autoRestartScheduled = false
+            if (startSimulated()) return
             Log.i(TAG, "no VITURE glasses found on USB — head tracking off (will retry on USB attach)")
             return
         }
@@ -227,6 +239,42 @@ class HeadTracking(
             }
         }
         startPolling()
+    }
+
+    /**
+     * Runs the tracker with nothing on the other end of the cable.
+     *
+     * Off unless asked for. The glasses are one cable and one battery, and
+     * everything above them — the renderer, the workspace, the media library —
+     * is worth being able to work on when either has run out. What the
+     * simulation answers is what the hardware was measured answering, down to
+     * the 118.9 Hz pose rate, so a session driven this way is a session rather
+     * than a demonstration.
+     *
+     * It also reaches what hardware cannot be asked for. A person cannot turn
+     * their head at exactly forty-five degrees a second for two seconds and
+     * then stop dead, and the prediction path is judged on precisely that.
+     *
+     * Deliberately not automatic. A simulated pose stream that started itself
+     * because a cable was loose would look exactly like working glasses, and
+     * the one thing worse than no head tracking is head tracking that is not
+     * connected to the head.
+     */
+    private fun startSimulated(): Boolean {
+        if (!simulate) return false
+        if (!NativeGlasses.hasSimulation()) {
+            Log.w(TAG, "simulation asked for, but this build has none")
+            return false
+        }
+        Log.i(TAG, "no glasses — simulating them (motion=$simulatedMotion)")
+        if (NativeGlasses.openSimulatedImu(simulatedMotion) != 0) {
+            Log.w(TAG, "the simulated glasses would not start")
+            return false
+        }
+        started = true
+        providesPosition = false
+        startPolling()
+        return true
     }
 
     private fun startPolling() {

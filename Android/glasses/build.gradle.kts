@@ -94,10 +94,22 @@ val buildRustDriver = tasks.register<Exec>("buildRustDriver") {
     outputs.file(rustArtifact)
 
     environment("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", ndkLinker.absolutePath)
-    // The render feature adds the panorama geometry and camera maths the 360°
-    // player needs. It is off by default so the crate's command-line tools stay
-    // dependency-free; the app wants it.
-    commandLine(cargoBin, "build", "--release", "--target", rustTarget, "--features", "render")
+    // render: the panorama geometry and camera maths the 360° player needs.
+    // sim:    a pair of glasses with nothing on the other end of the cable.
+    //
+    // The simulation ships rather than being test-only, and that is deliberate.
+    // The glasses are one cable and one battery, and everything above them —
+    // the whole renderer, the workspace, the media library — should not stop
+    // being workable when either runs out. It also reaches the cases hardware
+    // cannot be asked for: a head turning at exactly 45 degrees a second, a
+    // pose stream that dies mid-session, a panel that refuses a mode.
+    //
+    // It costs a few kilobytes and no dependencies, and it is opt-in at
+    // runtime: nothing selects it unless asked.
+    commandLine(
+        cargoBin, "build", "--release", "--target", rustTarget,
+        "--features", "render,sim",
+    )
 }
 
 val installRustDriver = tasks.register<Copy>("installRustDriver") {

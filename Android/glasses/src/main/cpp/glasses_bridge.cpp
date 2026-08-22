@@ -36,6 +36,8 @@ typedef struct {
 } XrState;
 
 XrTracker *xr_open(int fd, unsigned int rate_hz);
+XrTracker *xr_open_simulated(unsigned int rate_hz, unsigned int motion);
+int xr_has_simulation();
 void xr_close(XrTracker *t);
 void xr_set_phone_quat(XrTracker *t, float w, float x, float y, float z);
 void xr_recentre(XrTracker *t);
@@ -65,6 +67,7 @@ unsigned int xr_library_infer_one(const unsigned char *name, size_t name_len,
                                   const unsigned char *mode, size_t mode_len,
                                   unsigned int width, unsigned int height);
 void xr_library_calibrate();
+void xr_library_recalibrate();
 int xr_library_plan(unsigned int *out);
 XrMesh *xr_mesh_parse(const unsigned char *data, size_t len);
 int xr_mesh_count(const XrMesh *p);
@@ -190,6 +193,35 @@ JNIEXPORT void JNICALL Java_com_uxspace_glasses_NativeGlasses_destroy(JNIEnv *, 
 }
 
 // ---- Gen1/Gen2 head tracking ----------------------------------------------
+
+/// Whether this build can run without glasses attached.
+JNIEXPORT jboolean JNICALL
+Java_com_uxspace_glasses_NativeGlasses_hasSimulation(JNIEnv *, jobject) {
+    return xr_has_simulation() != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+/// Opens a tracker with nothing on the other end of the cable.
+///
+/// Everything above the wire runs against it, answering what the hardware was
+/// measured answering. `motion`: 0 still, 1 turning, 2 turning then stopping.
+JNIEXPORT jint JNICALL
+Java_com_uxspace_glasses_NativeGlasses_openSimulatedImu(JNIEnv *, jobject, jint motion) {
+    if (g.tracker.load(std::memory_order_acquire) != nullptr) {
+        return 0; // already streaming
+    }
+    if (xr_has_simulation() == 0) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "openSimulatedImu: this build has no simulation");
+        return -1;
+    }
+    BRIDGE_LOG(ANDROID_LOG_INFO, "openSimulatedImu: no glasses, simulating (motion=%d)", motion);
+    XrTracker *t = xr_open_simulated(g.rate_hz, static_cast<unsigned int>(motion));
+    if (t == nullptr) {
+        BRIDGE_LOG(ANDROID_LOG_ERROR, "openSimulatedImu: the simulation would not start");
+        return -1;
+    }
+    g.tracker.store(t, std::memory_order_release);
+    return 0;
+}
 
 JNIEXPORT jint JNICALL Java_com_uxspace_glasses_NativeGlasses_openImu(JNIEnv *, jobject) {
     if (g.tracker.load(std::memory_order_acquire) != nullptr) {
@@ -717,6 +749,14 @@ Java_com_uxspace_glasses_NativeGlasses_libraryInfer(
 JNIEXPORT void JNICALL
 Java_com_uxspace_glasses_NativeGlasses_libraryCalibrate(JNIEnv *, jobject) {
     xr_library_calibrate();
+}
+
+/// Measures again, because the machine may have become a different one: the
+/// charger went in or out, or the battery saver changed its mind. The previous
+/// answer stays in force until the new one lands.
+JNIEXPORT void JNICALL
+Java_com_uxspace_glasses_NativeGlasses_libraryRecalibrate(JNIEnv *, jobject) {
+    xr_library_recalibrate();
 }
 
 /// Writes [threshold, threads] — what the measurement decided, or

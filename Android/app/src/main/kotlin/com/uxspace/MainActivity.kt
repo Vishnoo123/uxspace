@@ -31,6 +31,7 @@ import com.uxspace.desktop.WorkspaceSettings
 import com.uxspace.desktop.DesktopWallpaperStore
 import com.uxspace.desktop.WallpaperSource
 import com.uxspace.glasses.GlassesDisplay
+import com.uxspace.glasses.NativeGlasses
 import com.uxspace.privileged.PairingNotifier
 import com.uxspace.privileged.PrivilegedService
 import com.uxspace.privileged.PrivilegedService.State
@@ -502,6 +503,7 @@ class MainActivity : ComponentActivity() {
             val percent = (WorkspaceController.cycleScreenBand() * 100).toInt()
             Toast.makeText(this, "Zoom $percent%", Toast.LENGTH_SHORT).show()
         }
+        wirePlaybackControls()
         binding.alignHorizonButton.setOnClickListener {
             Log.i("UxSpace/Main", "alignHorizon click: running=${WorkspaceController.isRunning}")
             if (WorkspaceController.isRunning) {
@@ -700,6 +702,216 @@ class MainActivity : ComponentActivity() {
             val stereo = intent.getBooleanExtra(EXTRA_STEREO, false)
             Log.i("UxSpace/Main", "debug: stereo $stereo")
             WorkspaceController.setStereo(stereo)
+        }
+    }
+
+    /**
+     * The playback bar: transport on one row, the spatial controls on the next.
+     *
+     * The split is the design. Rewind, play and forward are what anybody
+     * reaches for and they behave as they do everywhere. The rest exist only
+     * because the picture is wrapped round somebody's head, and each answers a
+     * question that a flat player never has to ask: is this two pictures or
+     * one, how much world does it cover, and — the two that get used most —
+     * where is the front of it and which way is up.
+     *
+     * All of it runs while the glasses show the film, which is the point: the
+     * phone stays in the hand as the remote for something nobody else can see.
+     */
+    private fun wirePlaybackControls() {
+        binding.playPauseButton.setOnClickListener {
+            WorkspaceController.togglePanoramaPlayback()
+            renderPlaybackBar()
+        }
+        binding.rewindButton.setOnClickListener { WorkspaceController.seekPanorama(-SEEK_STEP_MS) }
+        binding.forwardButton.setOnClickListener { WorkspaceController.seekPanorama(SEEK_STEP_MS) }
+        // Held down, seeking repeats — ten seconds a tap is right for finding a
+        // scene and tedious for crossing a film.
+        binding.rewindButton.setOnLongClickListener { repeatSeek(-SEEK_STEP_LONG_MS); true }
+        binding.forwardButton.setOnLongClickListener { repeatSeek(SEEK_STEP_LONG_MS); true }
+
+        binding.stereoButton.setOnClickListener { cyclePacking() }
+        binding.projectionButton.setOnClickListener { cycleProjection() }
+
+        binding.recentreButton.setOnClickListener {
+            // Brings the front of the picture round to where the head is now.
+            // The one control a wearer reaches for constantly, because a sphere
+            // is world-fixed and a person turns round.
+            WorkspaceController.recentrePanorama()
+            Toast.makeText(this, "Centred on where you are looking", Toast.LENGTH_SHORT).show()
+        }
+        binding.levelSphereButton.setOnClickListener {
+            // Levels the horizon without touching the heading. Footage shot on
+            // a tripod that was not quite level arrives with the world tilted,
+            // and living with it is genuinely unpleasant.
+            WorkspaceController.alignVerticalToHead()
+            Toast.makeText(this, "Horizon levelled", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.playbackScrub.setOnSeekBarChangeListener(
+            object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(
+                    bar: android.widget.SeekBar,
+                    progress: Int,
+                    fromUser: Boolean,
+                ) {
+                    if (fromUser) binding.playbackPosition.text = formatTime(progress)
+                }
+
+                override fun onStartTrackingTouch(bar: android.widget.SeekBar) {
+                    scrubbing = true
+                }
+
+                override fun onStopTrackingTouch(bar: android.widget.SeekBar) {
+                    scrubbing = false
+                    WorkspaceController.seekPanoramaTo(bar.progress)
+                }
+            },
+        )
+
+        WorkspaceController.addPanoramaListener { runOnUiThread { renderPlaybackBar() } }
+    }
+
+    /** Ten seconds a tap; a minute while held. */
+    private val SEEK_STEP_MS = 10_000
+    private val SEEK_STEP_LONG_MS = 60_000
+
+    /** True while a finger is on the scrub bar, so the ticker leaves it alone. */
+    private var scrubbing = false
+
+    private fun repeatSeek(deltaMs: Int) {
+        WorkspaceController.seekPanorama(deltaMs)
+        renderPlaybackBar()
+    }
+
+    /**
+     * Steps through the packings the file could plausibly be.
+     *
+     * Not a two-state 2D/3D switch, because "3D" is not one thing: a frame can
+     * hold its two eyes side by side, one above the other, interleaved by row,
+     * or separated by colour, and which it is cannot always be told from the
+     * file. The detection is usually right and this is what to do when it is
+     * not — one button, cycling, with the current answer named as it goes.
+     */
+    private fun cyclePacking() {
+        val order = listOf(
+            NativeGlasses.PANO_MONO,
+            NativeGlasses.PANO_OVER_UNDER,
+            NativeGlasses.PANO_SIDE_BY_SIDE,
+            NativeGlasses.PANO_ROW_INTERLEAVED,
+            NativeGlasses.PANO_ANAGLYPH,
+        )
+        val next = order[(order.indexOf(WorkspaceController.panoramaStereoLayout) + 1) % order.size]
+        WorkspaceController.setPanoramaStereoLayout(next)
+        Toast.makeText(
+            this,
+            com.uxspace.spatial.PanoramaCatalogue.layoutLabel(next),
+            Toast.LENGTH_SHORT,
+        ).show()
+        renderPlaybackBar()
+    }
+
+    /** Steps through how much world the picture covers. */
+    private fun cycleProjection() {
+        val order = listOf(
+            NativeGlasses.PANO_EQUIRECT_360,
+            NativeGlasses.PANO_EQUIRECT_180,
+            NativeGlasses.PANO_FLAT,
+            NativeGlasses.PANO_CUBEMAP,
+        )
+        val next = order[(order.indexOf(WorkspaceController.panoramaProjection) + 1) % order.size]
+        WorkspaceController.setPanoramaProjection(next)
+        Toast.makeText(
+            this,
+            com.uxspace.spatial.PanoramaCatalogue.projectionLabel(next),
+            Toast.LENGTH_SHORT,
+        ).show()
+        renderPlaybackBar()
+    }
+
+    /**
+     * Shows the bar while something is playing, and keeps it honest.
+     *
+     * The title says what was concluded about the file as well as its name,
+     * because that is the thing most likely to be wrong and the thing the
+     * buttons beside it exist to correct. Being told "360° 3D over-under" and
+     * seeing something flat is a complete instruction for what to press.
+     */
+    private fun renderPlaybackBar() {
+        val playing = WorkspaceController.panoramaStatus
+        val visible = playing == com.uxspace.spatial.PanoramaLayer.Status.PLAYING ||
+            playing == com.uxspace.spatial.PanoramaLayer.Status.PAUSED
+        binding.playbackBar.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) {
+            stopPlaybackTicker()
+            return
+        }
+
+        binding.playPauseButton.setImageResource(
+            if (playing == com.uxspace.spatial.PanoramaLayer.Status.PLAYING) {
+                R.drawable.ic_pause
+            } else {
+                R.drawable.ic_play
+            },
+        )
+        val projection =
+            com.uxspace.spatial.PanoramaCatalogue.projectionLabel(WorkspaceController.panoramaProjection)
+        val packing =
+            com.uxspace.spatial.PanoramaCatalogue.layoutLabel(WorkspaceController.panoramaStereoLayout)
+        val origin = WorkspaceController.panoramaStereoLayoutOrigin
+        binding.playbackTitle.text = listOfNotNull(
+            WorkspaceController.panoramaLabel,
+            "$projection · $packing ($origin)",
+        ).joinToString(" · ")
+
+        val duration = WorkspaceController.panoramaDurationMs
+        val position = WorkspaceController.panoramaPositionMs
+        binding.playbackDuration.text = if (duration > 0) formatTime(duration) else "–"
+        if (duration > 0) {
+            binding.playbackScrub.max = duration
+            if (!scrubbing && position >= 0) {
+                binding.playbackScrub.progress = position
+                binding.playbackPosition.text = formatTime(position)
+            }
+        }
+        startPlaybackTicker()
+    }
+
+    /**
+     * Asks the player where it is, once a second, and only while the bar is on
+     * screen.
+     *
+     * A second is the right rate for a clock that shows whole seconds, and
+     * anything faster is a redraw nobody can see. It stops the moment the bar
+     * does, because polling a player nobody is watching is exactly the sort of
+     * thing that quietly costs a phone its battery.
+     */
+    private fun startPlaybackTicker() {
+        if (playbackTicker != null) return
+        playbackTicker = object : Runnable {
+            override fun run() {
+                WorkspaceController.refreshPanoramaPosition()
+                renderPlaybackBar()
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }.also { mainHandler.postDelayed(it, 1000L) }
+    }
+
+    private fun stopPlaybackTicker() {
+        playbackTicker?.let(mainHandler::removeCallbacks)
+        playbackTicker = null
+    }
+
+    private var playbackTicker: Runnable? = null
+
+    private fun formatTime(ms: Int): String {
+        val total = ms / 1000
+        val minutes = total / 60
+        val seconds = total % 60
+        return if (minutes >= 60) {
+            "%d:%02d:%02d".format(minutes / 60, minutes % 60, seconds)
+        } else {
+            "%d:%02d".format(minutes, seconds)
         }
     }
 

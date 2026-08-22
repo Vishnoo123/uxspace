@@ -323,6 +323,32 @@ class PanoramaLayer(private val context: Context) {
         val p = player ?: return@post
         val end = p.duration.takeIf { it != C.TIME_UNSET } ?: return@post
         p.seekTo((p.currentPosition + deltaMs).coerceIn(0, end))
+        positionMs = p.currentPosition.toInt()
+    }
+
+    /** Jump to an absolute position, for a scrub bar being dragged. */
+    fun seekTo(ms: Int) = playerHandler.post {
+        val p = player ?: return@post
+        val end = p.duration.takeIf { it != C.TIME_UNSET } ?: return@post
+        p.seekTo(ms.toLong().coerceIn(0, end))
+        positionMs = p.currentPosition.toInt()
+    }
+
+    /**
+     * Where playback has reached, in milliseconds, or -1.
+     *
+     * Cached rather than asked for, because the player may only be touched from
+     * the thread that owns it and the interface asking is on another. Refreshed
+     * by [refreshPosition], which whoever is showing it calls at whatever rate
+     * they are redrawing at — a scrub bar wants it once a second, and nothing
+     * wants it at all while no interface is on screen.
+     */
+    @Volatile var positionMs: Int = -1
+        private set
+
+    /** Asks the player where it is, off the caller's thread. */
+    fun refreshPosition() = playerHandler.post {
+        positionMs = player?.currentPosition?.toInt() ?: -1
     }
 
     /**

@@ -1,0 +1,13 @@
+<!-- Material Symbols Rounded · "play_arrow" · Apache-2.0. See ic_settings.xml. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960"
+    android:tint="#FFECEFF4">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M320,-272v-416q0,-17 12,-28.5t28,-11.5q5,0 10.5,1.5T381,-722l328,210q9,6 13.5,15t4.5,19q0,10 -4.5,19T709,-444L381,-234q-5,3 -10.5,4.5T360,-228q-16,0 -28,-11.5T320,-272Z" />
+    </group>
+</vector>

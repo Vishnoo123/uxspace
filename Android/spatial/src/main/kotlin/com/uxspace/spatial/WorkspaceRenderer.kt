@@ -1083,6 +1083,14 @@ class WorkspaceRenderer(
 
     fun seekPanorama(deltaMs: Int) = panorama.seekBy(deltaMs)
 
+    fun seekPanoramaTo(ms: Int) = panorama.seekTo(ms)
+
+    val panoramaPositionMs: Int get() = panorama.positionMs
+
+    val panoramaDurationMs: Int get() = panorama.durationMs
+
+    fun refreshPanoramaPosition() = panorama.refreshPosition()
+
     /** Zoom the panorama; 1 is neutral, larger narrows the field of view. */
     fun setPanoramaZoom(zoom: Float) = panorama.setZoom(zoom)
 

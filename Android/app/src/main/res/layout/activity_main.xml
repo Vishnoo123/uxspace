@@ -9,6 +9,7 @@
   drawn under the status bar.
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
@@ -185,6 +186,157 @@
                 android:padding="14dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_keyboard" />
+        </LinearLayout>
+
+        <!--
+          Playback controls, shown only while something is playing.
+
+          A separate bar rather than more buttons on the toolbar above, because
+          they answer a different question: that one arranges the workspace,
+          this one drives a film. Two rows, and the split is deliberate — the
+          first is transport, which anybody expects to find, and the second is
+          the spatial controls that only exist because the picture is wrapped
+          round somebody's head.
+        -->
+        <LinearLayout
+            android:id="@+id/playbackBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="16dp"
+            android:background="@color/surface"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/playbackTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="middle"
+                android:paddingHorizontal="8dp"
+                android:paddingTop="4dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textSize="13sp"
+                tools:text="reef_360_3d.mp4 · 360° 3D over-under" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/playbackPosition"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="52dp"
+                    android:paddingHorizontal="8dp"
+                    android:textColor="@color/text_dim"
+                    android:textSize="12sp"
+                    tools:text="0:42" />
+
+                <SeekBar
+                    android:id="@+id/playbackScrub"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1" />
+
+                <TextView
+                    android:id="@+id/playbackDuration"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="52dp"
+                    android:gravity="end"
+                    android:paddingHorizontal="8dp"
+                    android:textColor="@color/text_dim"
+                    android:textSize="12sp"
+                    tools:text="3:20" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/rewindButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:contentDescription="Back ten seconds"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_rewind" />
+
+                <ImageButton
+                    android:id="@+id/playPauseButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:contentDescription="Play or pause"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_pause" />
+
+                <ImageButton
+                    android:id="@+id/forwardButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:contentDescription="Forward ten seconds"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_forward" />
+
+                <ImageButton
+                    android:id="@+id/stereoButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:contentDescription="Two or three dimensions"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_3d" />
+
+                <ImageButton
+                    android:id="@+id/projectionButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:contentDescription="How much world the picture covers"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_eye" />
+
+                <ImageButton
+                    android:id="@+id/recentreButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:contentDescription="Bring the picture back in front"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_recenter" />
+
+                <ImageButton
+                    android:id="@+id/levelSphereButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:contentDescription="Level the horizon"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_align_horizon" />
+            </LinearLayout>
         </LinearLayout>
 
         <FrameLayout

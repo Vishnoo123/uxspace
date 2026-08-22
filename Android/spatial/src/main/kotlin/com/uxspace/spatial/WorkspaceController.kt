@@ -818,6 +818,51 @@ object WorkspaceController {
         renderer?.seekPanorama(deltaMs)
     }
 
+    /** Jump to an absolute position, for a scrub bar. */
+    fun seekPanoramaTo(ms: Int) {
+        renderer?.seekPanoramaTo(ms)
+    }
+
+    /** Where playback has reached, in milliseconds, or -1. */
+    val panoramaPositionMs: Int get() = renderer?.panoramaPositionMs ?: -1
+
+    /** Length of the open video in milliseconds, or -1. */
+    val panoramaDurationMs: Int get() = renderer?.panoramaDurationMs ?: -1
+
+    /** Asks the player where it is; the answer arrives in [panoramaPositionMs]. */
+    fun refreshPanoramaPosition() {
+        renderer?.refreshPanoramaPosition()
+    }
+
+    /** What is playing, for the interface to name. */
+    val panoramaLabel: String? get() = openPanoramaSource?.label
+
+    /**
+     * Brings the front of the picture round to where the head is now.
+     *
+     * The control a wearer reaches for most, and the reason is structural: a
+     * sphere is world-fixed, so it stays where it was when playback started
+     * while the person watching turns round, sits down, or moves to another
+     * chair. Without this the front of the film ends up behind them.
+     *
+     * Heading only. Pitch and roll stay where the device reports them, which
+     * keeps them gravity-anchored — recentring the full orientation folds the
+     * reference pitch into the yaw axis and the horizon then tilts as you pan.
+     * Levelling a horizon that is genuinely crooked is a different button; see
+     * [alignVerticalToHead].
+     */
+    fun recentrePanorama() {
+        val reset = sdkRecenter
+        if (reset != null) {
+            reset()
+        } else {
+            // No tracker to recentre — the picture is head-locked anyway, so
+            // the nearest useful thing is to level what is there.
+            alignVerticalToHead()
+        }
+        panoramaListeners.forEach { it() }
+    }
+
     /** 1 is neutral; larger magnifies by narrowing the field of view. */
     fun setPanoramaZoom(zoom: Float) {
         panoramaZoomState = zoom

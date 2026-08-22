@@ -1,0 +1,13 @@
+<!-- Material Symbols Rounded · "fast_rewind" · Apache-2.0. See ic_settings.xml. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960"
+    android:tint="#FFECEFF4">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M820,-281 519,-484q-8,-5 -12,-13t-4,-17q0,-9 4,-17t12,-13l301,-203q7,-5 14.5,-7.5T850,-757q20,0 35,14.5t15 35.5v453q0 21 -15 35.5T850,-204q-8,0 -15.5,-2.5T820,-214v-67ZM420,-281 119,-484q-8,-5 -12,-13t-4,-17q0,-9 4,-17t12,-13l301,-203q7,-5 14.5,-7.5T450,-757q20,0 35,14.5t15 35.5v453q0 21 -15 35.5T450,-204q-8,0 -15.5,-2.5T420,-214v-67Z" />
+    </group>
+</vector>

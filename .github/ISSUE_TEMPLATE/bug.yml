@@ -1,0 +1,51 @@
+name: Bug report
+description: Something behaves differently from what it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before anything else: does the same thing happen with the glasses
+        unplugged and the simulator on? That one answer usually halves the
+        search.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to get there
+      placeholder: |
+        1. …
+        2. …
+    validations: { required: true }
+  - type: input
+    id: glasses
+    attributes:
+      label: Glasses
+      placeholder: "VITURE Pro 2 XR — or none, if this is with the simulator"
+    validations: { required: true }
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: "Pixel 9, Android 16"
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: UxSpace version
+      description: Settings → Build, or the tag you built from.
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        `adb logcat -d | grep UxSpace` covers most of it. If the glasses are
+        involved, `adb shell dumpsys display | grep -A2 VITURE` says what mode
+        the panel is actually in, which is often the whole answer.
+      render: shell

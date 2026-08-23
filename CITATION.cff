@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+title: "UxSpace: a head-tracked spatial desktop for XR glasses without a vendor SDK"
+message: "If you refer to this work, please cite it as below."
+type: software
+authors:
+  - family-names: Bartnick
+    given-names: Holger
+repository-code: "https://github.com/elasticjava/uxspace"
+license: Apache-2.0
+keywords:
+  - xr
+  - augmented-reality
+  - android
+  - viture
+  - spatial-computing
+  - reverse-engineering
+  - 360-video
+  - stereoscopic
+references:
+  - type: software
+    title: "UxSpace"
+    authors:
+      - family-names: Vladi
+        given-names: Demian
+    repository-code: "https://github.com/darkclad/uxspace"
+    notes: "The upstream project this is a fork of."

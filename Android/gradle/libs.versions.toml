@@ -48,3 +48,7 @@ sun-security-android = { module = "com.github.MuntashirAkon:sun-security-android
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+# CycloneDX 1.6 (ECMA-424) bill of materials, generated from the resolved
+# dependency graph rather than from a hand-kept list — which is the only kind
+# that stays true.
+cyclonedx = { id = "org.cyclonedx.bom", version = "2.3.1" }

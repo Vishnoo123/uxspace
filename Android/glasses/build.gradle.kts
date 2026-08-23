@@ -112,6 +112,13 @@ val buildRustDriver = tasks.register<Exec>("buildRustDriver") {
     )
 }
 
+dependencies {
+    // JUnit only, and already in the version catalogue — this module's tests
+    // read the driver's own source to check the numbers that cross the JNI
+    // boundary, so they need nothing from Android.
+    testImplementation(libs.junit)
+}
+
 val installRustDriver = tasks.register<Copy>("installRustDriver") {
     group = "build"
     description = "Places libviture_v2.so where the JNI bridge and the APK expect it."

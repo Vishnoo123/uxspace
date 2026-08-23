@@ -402,7 +402,9 @@ class WorkspaceRenderer(
      * The 360° environment. Idle and free until a video is opened, at which point
      * it becomes the backdrop everything else is drawn over.
      */
-    private val panorama = PanoramaLayer(context)
+    private val panorama = PanoramaLayer(context).apply {
+        onStatusChanged = { WorkspaceController.notifyPanoramaChanged() }
+    }
 
     /**
      * Whether an open panorama replaces the workspace rather than sitting behind
@@ -1312,7 +1314,16 @@ class WorkspaceRenderer(
      * and is taken at its word.
      */
     private fun fullViewportAspect(): Float {
-        if (glassesPanel) return glassesEyeAspect
+        if (glassesPanel) {
+            // Corrected for however much of the panel we actually got. Each row
+            // subtends the same angle whatever the window does, so fewer rows
+            // means a narrower vertical field, which means a wider aspect.
+            val panelRows = glassesEyeHeight
+            if (panelRows > 0 && surfaceHeight in 1 until panelRows) {
+                return glassesEyeAspect * panelRows / surfaceHeight
+            }
+            return glassesEyeAspect
+        }
         val width = if (stereo) surfaceWidth / 2 else surfaceWidth
         return if (surfaceHeight > 0) width.toFloat() / surfaceHeight else 1f
     }
@@ -1327,6 +1338,19 @@ class WorkspaceRenderer(
      * yet.
      */
     @Volatile private var glassesEyeAspect = GLASSES_EYE_ASPECT
+
+    /**
+     * The panel's own rows per eye, so a viewport shorter than the panel can be
+     * corrected for.
+     *
+     * The system bars take about thirty rows of a 1080 panel, so the surface is
+     * 1050 tall while the optics still spread the same vertical angle over
+     * 1080. Projecting for the full height and drawing into less of it squashes
+     * everything by 1080/1050, which is 2.9 per cent — small enough to have no
+     * name and large enough that a sphere looks wrong: the Earth comes out an
+     * egg.
+     */
+    @Volatile private var glassesEyeHeight = 0
 
     /**
      * Whether the surface is on the glasses, whose per-eye shape is known, as
@@ -1352,6 +1376,7 @@ class WorkspaceRenderer(
         glassesPanel = onGlasses
         if (eyeWidth > 0 && eyeHeight > 0) {
             glassesEyeAspect = eyeWidth.toFloat() / eyeHeight
+            glassesEyeHeight = eyeHeight
         }
         if (fovDegrees > 0f) {
             glassesFovDegrees = fovDegrees
@@ -1519,7 +1544,11 @@ class WorkspaceRenderer(
 
     /** The overlays that belong to the viewer rather than to the workspace. */
     private fun drawChrome() {
-        drawToolbar()
+        // Not the toolbar, while a panorama has the whole view. It renders as a
+        // short pale bar across the lower middle of each eye, which in a
+        // workspace is a control and in a film is a scratch on the lens. The
+        // cursor stays: it is how playback is controlled from the glasses.
+        if (!(panoramaImmersive && panorama.isActive)) drawToolbar()
         drawRecordingIndicator()
         if (WorkspaceController.legendVisible) drawLegend()
         drawLayoutAnnouncement()

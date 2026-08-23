@@ -811,8 +811,45 @@ object WorkspaceController {
         renderer?.openPanorama(source)
     }
 
-    /** Stop playback and return to the workspace. */
+    /** Stops the panel switching in a circle; see [PanelModeGate]. */
+    private val panelGate = PanelModeGate()
+
+    /**
+     * Puts the panel into the mode the content needs, at most once per file.
+     *
+     * The catalogue has to answer before playback starts, so it answers from
+     * the name and the frame's shape. For stacked stereo that shape lies: two
+     * 2:1 hemispheres make a square frame, and a square reads as flat footage.
+     * A 4096x4096 film opened as a flat screen in 2D — sharp, correct-looking,
+     * with the depth discarded and most of the sphere missing.
+     */
+    fun settlePanelForContent(uri: android.net.Uri, stereo: Boolean) {
+        if (panelGate.shouldSwitch(uri.toString(), stereo, stereoState)) setStereo(stereo)
+    }
+
+    /**
+     * Opens a video by address, streamed.
+     *
+     * The packing and the projection are left at their defaults on purpose. A
+     * URL has nothing to guess from but its name, and guessing badly is worse
+     * than not guessing: the file's own `st3d` and `sv3d` boxes arrive from the
+     * decoder within a second or two and settle both, and on a fast-start file
+     * they sit in the first megabyte. The sphere is the safe opening position,
+     * and the file corrects it.
+     */
+    fun openPanoramaUrl(url: String, label: String) {
+        openPanorama(
+            PanoramaLayer.Source(
+                uri = android.net.Uri.parse(url),
+                layout = NativeGlasses.PANO_MONO,
+                label = label,
+                projection = NativeGlasses.PANO_EQUIRECT_360,
+            ),
+        )
+    }
+
     fun closePanorama() {
+        panelGate.onClosedByViewer()
         openPanoramaSource = null
         renderer?.closePanorama()
         panoramaListeners.forEach { it() }
@@ -1033,6 +1070,20 @@ object WorkspaceController {
     private val stereoListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     /** Fires whenever playback starts, stops or is paused. */
+    /**
+     * Tells the interface that playback state changed under it.
+     *
+     * Called by the panorama layer when its status actually moves, which is not
+     * the same moment the interface asked for the change: `togglePlayPause`
+     * posts to the player thread and returns, so a redraw triggered from the
+     * tap reads the state from before it. The play button showed play while it
+     * played, and tapping again appeared to fix it, which looks like a missed
+     * tap rather than a stale readout.
+     */
+    fun notifyPanoramaChanged() {
+        panoramaListeners.forEach { runCatching { it() } }
+    }
+
     fun addPanoramaListener(listener: () -> Unit) { panoramaListeners += listener }
 
     fun removePanoramaListener(listener: () -> Unit) { panoramaListeners -= listener }

@@ -30,6 +30,8 @@ object WorkspaceSettings {
 
     /** Default multiplier on per-frame cursor delta; 1.0 = no scaling. */
     const val DEFAULT_CURSOR_SENSITIVITY = 1.0f
+    const val DEFAULT_PANORAMA_ZOOM = 1.0f
+    const val DEFAULT_IPD_MM = 63.0f
     /** Default idle timeout before the cursor sprite hides, in seconds. */
     const val DEFAULT_CURSOR_IDLE_S = 5
     /** Default multiplier on a two-finger scroll's `vScroll`. */
@@ -56,6 +58,19 @@ object WorkspaceSettings {
     const val DEFAULT_RECORDING_FRAME_INTERVAL = 12
 
     private const val KEY_APP_DISPLAY_DPI = "app_display_dpi"
+
+    // The panorama player. Everything above this line survived closing the app
+    // and none of this did — so the desktop came back as you left it while the
+    // viewer's eye spacing, zoom and stereo choice reset every launch. The
+    // interpupillary distance is the one that matters most: its default is the
+    // adult average, which is wrong for almost everybody, and having it wrong
+    // is not a visible fault but an hour of quiet eye strain.
+    private const val KEY_PANORAMA_ZOOM = "panorama_zoom"
+    private const val KEY_PANORAMA_IMMERSIVE = "panorama_immersive"
+    private const val KEY_IPD_MM = "stereo_ipd_mm"
+    private const val KEY_STEREO_ENABLED = "stereo_enabled"
+    private const val KEY_ANAGLYPH_PAIR = "anaglyph_pair"
+    private const val KEY_SWAP_EYES = "swap_eyes"
     const val DEFAULT_APP_DISPLAY_DPI = 200
 
     /**
@@ -299,6 +314,62 @@ object WorkspaceSettings {
         prefs.edit().putBoolean(key, v).apply()
         listeners.forEach { runCatching { it() } }
     }
+
+
+    // region Panorama + stereo
+
+    /** Field-of-view zoom for the panorama, 1.0 being the panel's own. */
+    fun panoramaZoom(): Float =
+        if (::prefs.isInitialized) prefs.getFloat(KEY_PANORAMA_ZOOM, DEFAULT_PANORAMA_ZOOM)
+        else DEFAULT_PANORAMA_ZOOM
+
+    fun setPanoramaZoom(value: Float) = putFloat(KEY_PANORAMA_ZOOM, value)
+
+    /** Whether the panorama fills the sphere rather than sitting in a window. */
+    fun panoramaImmersive(): Boolean =
+        if (::prefs.isInitialized) prefs.getBoolean(KEY_PANORAMA_IMMERSIVE, true) else true
+
+    fun setPanoramaImmersive(value: Boolean) = putBoolean(KEY_PANORAMA_IMMERSIVE, value)
+
+    /**
+     * The viewer's interpupillary distance in millimetres.
+     *
+     * 63 mm is the adult average and therefore nobody in particular. Wrong by a
+     * few millimetres does not look broken — it looks like a world slightly the
+     * wrong size, which the eyes will converge for and the head will ache from.
+     */
+    fun ipdMillimetres(): Float =
+        if (::prefs.isInitialized) prefs.getFloat(KEY_IPD_MM, DEFAULT_IPD_MM) else DEFAULT_IPD_MM
+
+    fun setIpdMillimetres(value: Float) = putFloat(KEY_IPD_MM, value.coerceIn(52f, 78f))
+
+    /**
+     * Whether stereo was on when the app last closed.
+     *
+     * Recorded, but restoring it is the caller's decision and its timing
+     * matters: putting the panel into side-by-side while the display is still
+     * being enumerated renegotiates the video link mid-enumeration, and this
+     * panel answers that by falling back to 640x480 and refusing to offer
+     * anything better until it is unplugged.
+     */
+    fun stereoEnabled(): Boolean =
+        if (::prefs.isInitialized) prefs.getBoolean(KEY_STEREO_ENABLED, false) else false
+
+    fun setStereoEnabled(value: Boolean) = putBoolean(KEY_STEREO_ENABLED, value)
+
+    /** Which complementary pair anaglyph material was encoded for. */
+    fun anaglyphPair(): Int =
+        if (::prefs.isInitialized) prefs.getInt(KEY_ANAGLYPH_PAIR, 0) else 0
+
+    fun setAnaglyphPair(value: Int) = putInt(KEY_ANAGLYPH_PAIR, value)
+
+    /** Whether the two eyes are the other way round from what the packing means. */
+    fun swapEyes(): Boolean =
+        if (::prefs.isInitialized) prefs.getBoolean(KEY_SWAP_EYES, false) else false
+
+    fun setSwapEyes(value: Boolean) = putBoolean(KEY_SWAP_EYES, value)
+
+    // endregion
 
     // endregion
 

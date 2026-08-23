@@ -162,8 +162,25 @@ class PanoramaLayer(private val context: Context) {
      */
     private val playerHandler = Handler(Looper.getMainLooper())
 
+    /**
+     * What the layer is doing, and it tells somebody when that changes.
+     *
+     * It used to be a plain field. The interface asked for it right after
+     * calling `togglePlayPause`, which posts its work to the player thread and
+     * returns before the player has done anything — so the button was drawn
+     * from the state the layer was in a moment ago and showed play while it
+     * played. Tapping again fixed it, which made it look like the tap had been
+     * missed rather than the readout being stale.
+     */
     @Volatile var status: Status = Status.IDLE
-        private set
+        private set(value) {
+            val changed = field != value
+            field = value
+            if (changed) onStatusChanged?.invoke()
+        }
+
+    /** Told whenever [status] changes, from whichever thread changed it. */
+    @Volatile var onStatusChanged: (() -> Unit)? = null
 
     @Volatile var source: Source? = null
         private set
@@ -640,6 +657,7 @@ class PanoramaLayer(private val context: Context) {
         cachedWindowKey = key
     }
 
+
     /**
      * Nearest sampling while row-interleaved, linear the rest of the time.
      *
@@ -1101,6 +1119,7 @@ class PanoramaLayer(private val context: Context) {
             }
             containerLayout?.let {
                 Log.i(TAG, "${source.label} declares ${PanoramaCatalogue.layoutLabel(it)}")
+                settleViewingMode(it)
                 // A packing the file declared may be wider or taller than the
                 // one guessed from its name, and the ceiling was set from the
                 // guess. Raising it here lets an adaptive stream step up to the
@@ -1122,6 +1141,31 @@ class PanoramaLayer(private val context: Context) {
      * from the file — and that goes to its own thread rather than sitting on
      * whichever one happens to deliver the track change.
      */
+    /**
+     * Puts the panel into the mode the content needs, once `st3d` has arrived.
+     *
+     * Only the panel. An earlier version of this also re-derived the
+     * *projection* from the per-eye frame shape, on the theory that a square
+     * over-under frame had been misread as flat. The theory was right and the
+     * remedy was wrong: `detectProjection` looks at the name as well as the
+     * shape, and for this material it answers "screen" even when handed a
+     * correct 4096x2048 half. So a 360° film that was playing across the whole
+     * sphere got downgraded to a rectangle floating in black, and the log line
+     * explaining it — "one eye is 4096x2048, so this is screen and not 360°" —
+     * read like a discovery rather than a mistake.
+     *
+     * The projection already has two better sources: the `sv3d` box, which
+     * [adoptProjection] applies, and whatever the viewer or the caller asked
+     * for. Neither should lose to a guess.
+     */
+    private fun settleViewingMode(declared: Int) {
+        val current = source ?: return
+        WorkspaceController.settlePanelForContent(
+            current.uri,
+            declared != NativeGlasses.PANO_MONO,
+        )
+    }
+
     private fun adoptProjection(projectionData: ByteArray) {
         val detail = FloatArray(4)
         when (NativeGlasses.projKind(projectionData, detail)) {

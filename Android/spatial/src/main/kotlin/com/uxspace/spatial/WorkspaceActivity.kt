@@ -46,6 +46,9 @@ class WorkspaceActivity : Activity() {
         private const val PANEL_ASPECT = 16f / 9f
         private const val PANEL_HEIGHT = 1080
 
+        /** How long the panel takes to re-advertise after being asked to change. */
+        private const val PANEL_RENEGOTIATION_MS = 4000L
+
         /**
          * Poses per second, counted on the hardware rather than taken from what
          * it is asked for — it is configured for 120 and delivers this. See
@@ -240,7 +243,11 @@ class WorkspaceActivity : Activity() {
             // than making a new one: the stored preference was chosen from a list
             // the panel has since replaced.
             android.util.Log.i(TAG, "no mode ${PANEL_HEIGHT} high on offer; clearing the request")
+            // Zero means "no preference". Leaving a mode id behind is worse than
+            // having none: it names a mode from a list the panel has replaced.
+            window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
             WorkspaceController.requestDisplayMode(hostDisplay.displayId, 0, 0, 0f)
+            recoverFromACollapsedPanel(stereo)
             return
         }
         if (wanted.modeId == currentMode.modeId) return
@@ -250,12 +257,61 @@ class WorkspaceActivity : Activity() {
                 "@ ${wanted.refreshRate} Hz (display is on " +
                 "${currentMode.physicalWidth}x${currentMode.physicalHeight})",
         )
+        // This window's own preference, which needs no permission and no helper.
+        //
+        // Asking through the privileged helper was the only route at first, and
+        // it is the wrong one for this: the request is made while the panel is
+        // renegotiating, which is exactly when the helper is still working its
+        // way through DISCOVERING and CONNECTING, so it was dropped almost every
+        // time. What that cost is not subtle — Android picks a mode itself when
+        // nobody asks, and it picks the smallest the panel offers. The panel
+        // then scans 640x480 and stops advertising anything better.
+        //
+        // An activity holding a window on the display can just say which mode it
+        // wants. Same effect here, since this window covers the panel, and it
+        // takes effect immediately rather than whenever a helper turns up.
+        window.attributes = window.attributes.apply { preferredDisplayModeId = wanted.modeId }
+        // And through the helper as well, which outlives this window and so
+        // holds the panel in the mode across the gap when it is torn down.
         WorkspaceController.requestDisplayMode(
             hostDisplay.displayId,
             wanted.physicalWidth,
             wanted.physicalHeight,
             wanted.refreshRate,
         )
+    }
+
+    /**
+     * Gets the panel out of its fallback mode, which it cannot leave by itself.
+     *
+     * Switching into side-by-side renegotiates the video link, and if nothing
+     * asks for a specific mode while that is happening, Android picks one — and
+     * what it picks is 640x480, the smallest thing on offer. The panel then
+     * scans 640x480 and *stops advertising anything else*, so the next attempt
+     * to choose a mode has an empty list and gives up. That is a stable state:
+     * it survives restarting the app, and until now it took unplugging the
+     * glasses to leave it.
+     *
+     * Asking for 2D drives another renegotiation, which is what brings the full
+     * mode list back. Only from stereo, and only once per collapse — 2D with no
+     * usable mode is a different problem, and asking again from within the
+     * change would be a loop.
+     */
+    /** Set while a recovery is in flight, so the mode changes it causes do not start another. */
+    private var recoveringPanel = false
+
+    private fun recoverFromACollapsedPanel(stereo: Boolean) {
+        if (!stereo || recoveringPanel) return
+        recoveringPanel = true
+        android.util.Log.w(
+            TAG,
+            "the panel has collapsed to its fallback mode and offers nothing usable; " +
+                "asking for 2D to make it re-advertise",
+        )
+        // Both together: the renderer has to stop drawing pairs at the same
+        // moment the panel stops splitting them, or one eye gets half a picture.
+        WorkspaceController.setStereo(false)
+        surfaceView?.postDelayed({ recoveringPanel = false }, PANEL_RENEGOTIATION_MS)
     }
 
     /**

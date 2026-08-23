@@ -20,6 +20,18 @@ data class DesktopShortcut(
     val xFraction: Float,
     /** Centre of the shortcut as a fraction of the screen's content height. */
     val yFraction: Float,
+    /**
+     * A video to open instead of launching an activity, if this is that kind of
+     * shortcut.
+     *
+     * Streamed, not downloaded. A 360° film is most of a gigabyte and nobody
+     * wants to wait for it to land on the phone before deciding whether to
+     * watch it — and there is nowhere to put a library of them anyway. The
+     * player reads the file's own `st3d` and `sv3d` boxes over the network, and
+     * on a well-made file those sit in the first megabyte, so the projection
+     * and the packing are known before the second one arrives.
+     */
+    val uri: String? = null,
 )
 
 /**
@@ -80,6 +92,45 @@ object DesktopShortcutsStore {
     }
 
     private fun keyOf(desktopIdx: Int): String = "desktop_$desktopIdx"
+
+    /**
+     * Puts one streamable film on the main desktop, once, on a fresh install.
+     *
+     * There has to be something to click. An empty desktop with a player behind
+     * it teaches nobody what the app is for, and finding stereoscopic 360°
+     * footage with correct `st3d` and `sv3d` boxes is genuinely hard — this one
+     * took an afternoon to track down.
+     *
+     * It streams. The file is 930 MB and nothing is downloaded: archive.org
+     * serves byte ranges, and this copy is fast-start, so the projection and
+     * the packing are known from the first megabyte. Clicking it should put you
+     * inside the sphere within a couple of seconds.
+     *
+     * *The Motorist revisited* by Ragnar di Marzo, CC BY-ND 4.0.
+     */
+    fun seedDemoContent() {
+        if (!::prefs.isInitialized) return
+        if (prefs.getBoolean(KEY_SEEDED, false)) return
+        prefs.edit().putBoolean(KEY_SEEDED, true).apply()
+        add(
+            0,
+            DesktopShortcut(
+                packageName = DEMO_ID,
+                activityName = "",
+                label = "The Motorist (360° 3D)",
+                xFraction = 0.12f,
+                yFraction = 0.22f,
+                uri = DEMO_URL,
+            ),
+        )
+    }
+
+    private const val KEY_SEEDED = "seeded_demo_v1"
+    private const val DEMO_ID = "uxspace.demo.motorist"
+    private const val DEMO_URL =
+        "https://archive.org/download/" +
+            "the-motorist-revisited-vr-360-ragnar-di-marzo-mp-4-injected_202007/" +
+            "The%20Motorist%20Revisited%20VR360%20Ragnar%20di%20Marzo%20mp4_injected.mp4"
 
     /** Snapshot of pinned shortcuts for [desktopIdx]. */
     fun shortcutsFor(desktopIdx: Int): List<DesktopShortcut> {
@@ -169,7 +220,10 @@ object DesktopShortcutsStore {
                     .put("act", s.activityName)
                     .put("label", s.label)
                     .put("x", s.xFraction.toDouble())
-                    .put("y", s.yFraction.toDouble()),
+                    .put("y", s.yFraction.toDouble())
+                    // Absent for an ordinary app shortcut, so old entries read
+                    // back unchanged and new ones stay readable by an older build.
+                    .put("uri", s.uri ?: JSONObject.NULL),
             )
         }
         return arr.toString()
@@ -187,6 +241,7 @@ object DesktopShortcutsStore {
                     label = o.optString("label", ""),
                     xFraction = o.getDouble("x").toFloat().coerceIn(0f, 1f),
                     yFraction = o.getDouble("y").toFloat().coerceIn(0f, 1f),
+                    uri = o.optString("uri", "").takeIf { it.isNotEmpty() },
                 ),
             )
         }

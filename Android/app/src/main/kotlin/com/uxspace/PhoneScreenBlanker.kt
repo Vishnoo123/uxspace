@@ -49,6 +49,24 @@ class PhoneScreenBlanker(private val activity: Activity) {
     }
 
     /**
+     * Lifts the blanking unless the glasses are still there to justify it.
+     *
+     * Blanking is only ever worth having while something else is being looked
+     * at. Held on with no glasses session behind it, this is a phone showing a
+     * black screen at zero brightness that does not respond to being looked at
+     * — which is indistinguishable from a dead one, and was taken for one.
+     *
+     * Called wherever the session might have ended without anyone saying so:
+     * the display list changing, the activity pausing, the workspace going
+     * away. Costs nothing when there was nothing to lift.
+     */
+    fun liftUnlessJustified(glassesAttached: Boolean) {
+        if (!isBlanked || glassesAttached) return
+        Log.i(TAG, "no glasses session to blank for; giving the phone its screen back")
+        setBlanked(false)
+    }
+
+    /**
      * Lifts the blanking because someone touched the phone, and reports whether
      * it had been on — so the caller can swallow the touch that woke it rather
      * than passing a tap on a black screen to whatever was underneath.

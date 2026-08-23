@@ -69,6 +69,7 @@ class UxSpaceApp : Application() {
         SystemStatus.init(this)
         WorkspaceSettings.init(this)
         DesktopShortcutsStore.init(this)
+        DesktopShortcutsStore.seedDemoContent()
         DesktopWallpaperStore.init(this)
         loadInputAndViewSettings()
         WorkspaceSettings.addChangeListener { loadInputAndViewSettings() }
@@ -389,5 +390,18 @@ class UxSpaceApp : Application() {
         WorkspaceController.recordingFrameInterval = WorkspaceSettings.recordingFrameInterval()
         WorkspaceController.captureDebugOverlay = WorkspaceSettings.captureDebugOverlay()
         WorkspaceController.appDisplayDpi = WorkspaceSettings.appDisplayDpi()
+
+        // The panorama's own settings go through the controller's setters
+        // rather than its fields: each of them also tells the renderer, and
+        // assigning the field restores the number while leaving the picture
+        // exactly as it was.
+        WorkspaceController.setPanoramaZoom(WorkspaceSettings.panoramaZoom())
+        WorkspaceController.setPanoramaImmersive(WorkspaceSettings.panoramaImmersive())
+        WorkspaceController.setIpdMillimetres(WorkspaceSettings.ipdMillimetres())
+        // Stereo is not restored here. It is restored once there is a workspace
+        // to restore it into — see WorkspaceActivity — because asking the panel
+        // to split frames while the display is still being enumerated
+        // renegotiates the video link at the worst possible moment, and this
+        // panel answers that by falling back to 640x480 for good.
     }
 }

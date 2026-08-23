@@ -504,6 +504,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Zoom $percent%", Toast.LENGTH_SHORT).show()
         }
         wirePlaybackControls()
+        watchPlaybackForTheRemote()
         binding.alignHorizonButton.setOnClickListener {
             Log.i("UxSpace/Main", "alignHorizon click: running=${WorkspaceController.isRunning}")
             if (WorkspaceController.isRunning) {
@@ -729,6 +730,11 @@ class MainActivity : ComponentActivity() {
             WorkspaceController.togglePanoramaPlayback()
             renderPlaybackBar()
         }
+        // The way out. Until now the only one was a "Stop" pill buried in the
+        // settings panel on the glasses, which is a poor place for it: someone
+        // who wants out of a 360° film wants out now, and the phone is the
+        // thing already in their hand.
+        binding.closePanoramaButton.setOnClickListener { WorkspaceController.closePanorama() }
         binding.rewindButton.setOnClickListener { WorkspaceController.seekPanorama(-SEEK_STEP_MS) }
         binding.forwardButton.setOnClickListener { WorkspaceController.seekPanorama(SEEK_STEP_MS) }
         // Held down, seeking repeats — ten seconds a tap is right for finding a
@@ -1334,11 +1340,44 @@ class MainActivity : ComponentActivity() {
      * have been most useful. Something that fails under load is not something a
      * control path may depend on.
      */
+    /**
+     * Whether the phone is currently the remote control.
+     *
+     * While a video plays, it is. Blanking the screen then hides the only
+     * transport controls there are behind a black overlay, and the way back is
+     * a tap on what looks like a dead phone — which nobody tries, because the
+     * phone looks off and the film is playing fine.
+     */
+    private fun phoneIsTheRemote(): Boolean =
+        WorkspaceController.panoramaStatus == com.uxspace.spatial.PanoramaLayer.Status.PLAYING ||
+            WorkspaceController.panoramaStatus == com.uxspace.spatial.PanoramaLayer.Status.PAUSED
+
     private fun restPhoneScreen(glassesAttached: Boolean) {
-        if (glassesAttached == phoneScreenResting) return
-        phoneScreenResting = glassesAttached
-        screenBlanker.setBlanked(glassesAttached)
-        pickup.let { if (glassesAttached && it.isSupported) it.arm() else it.disarm() }
+        // Power saving gives way to being able to pause the film.
+        val shouldRest = glassesAttached && !phoneIsTheRemote()
+        // Checked every time, not only on a change. The blanking is what makes
+        // a phone in a pocket cost nothing, and it is also what makes one look
+        // dead when the session behind it has quietly ended, so the case that
+        // needs catching is exactly the one where nothing appears to have
+        // changed.
+        screenBlanker.liftUnlessJustified(shouldRest)
+        if (shouldRest == phoneScreenResting) return
+        phoneScreenResting = shouldRest
+        screenBlanker.setBlanked(shouldRest)
+        pickup.let { if (shouldRest && it.isSupported) it.arm() else it.disarm() }
+    }
+
+    /**
+     * Re-decides the phone's screen when playback starts or stops.
+     *
+     * Without this the decision is only revisited when the display list
+     * changes, which is not when a film starts. The phone would stay blanked
+     * through the whole thing with the transport controls underneath.
+     */
+    private fun watchPlaybackForTheRemote() {
+        WorkspaceController.addPanoramaListener {
+            runOnUiThread { restPhoneScreen(GlassesDisplay.find(this) != null) }
+        }
     }
 
     private var phoneScreenResting = false
@@ -1450,7 +1489,12 @@ class MainActivity : ComponentActivity() {
             try {
                 WorkspaceService.start(this)
                 workspaceServiceRunning = true
-            } catch (e: android.app.ForegroundServiceStartNotAllowedException) {
+            } catch (e: IllegalStateException) {
+                // Not ForegroundServiceStartNotAllowedException by name: that
+                // class arrived in API 31 and naming it in a catch clause makes
+                // the method unverifiable on Android 11 and 12, which this
+                // still supports. It is an IllegalStateException, and no other
+                // IllegalStateException comes out of starting this service.
                 Log.w(
                     "UxSpace/Main",
                     "WorkspaceService start deferred — activity not in foreground (${e.message})",
@@ -1475,10 +1519,20 @@ class MainActivity : ComponentActivity() {
             !glassesShowing -> showScene(showWizard = false, showWaiting = true)
             else -> showScene(showWizard = false, showWaiting = false)
         }
-        // The RemoteInput pairing notification is the primary path — post it when the user
-        // is at the pair step, take it down otherwise.
+        // The RemoteInput pairing notification is not the primary path, it is the
+        // only one — the code has to be typed while the Wireless Debugging
+        // dialog is still open, and the shade is the only thing that can be
+        // pulled down over it. So a notification that cannot be posted leaves
+        // the user with instructions referring to something that will never
+        // appear, and the wizard has to say so instead.
         if (PrivilegedService.state == State.NEEDS_PAIRING) {
-            PairingNotifier.showPairingPrompt(this)
+            if (!PairingNotifier.showPairingPrompt(this)) {
+                populateWizard(
+                    R.string.privilege_title_pair,
+                    R.string.privilege_msg_notifications_off,
+                    actionLabel = R.string.privilege_action_open_notification_settings,
+                )
+            }
         } else {
             PairingNotifier.cancel(this)
         }
@@ -1553,7 +1607,17 @@ class MainActivity : ComponentActivity() {
     private fun onSetupAction() {
         when (PrivilegedService.state) {
             State.NEEDS_DEVELOPER_OPTIONS -> openAboutPhone()
-            State.NEEDS_WIRELESS_DEBUGGING, State.NEEDS_PAIRING -> openWirelessDebugging()
+            State.NEEDS_WIRELESS_DEBUGGING, State.NEEDS_PAIRING ->
+                // Whichever of the two is in the way. Sending someone to the
+                // Wireless Debugging screen when what they actually need is to
+                // switch notifications back on is a wizard that does not work.
+                if (PrivilegedService.state == State.NEEDS_PAIRING &&
+                    !PairingNotifier.canPost(this)
+                ) {
+                    openNotificationSettings()
+                } else {
+                    openWirelessDebugging()
+                }
             else -> Unit
         }
     }
@@ -1572,6 +1636,16 @@ class MainActivity : ComponentActivity() {
      * briefly highlights the row. Falls back to plain Developer Options, then to the top
      * of Settings.
      */
+    /** The notification settings for this app, so the pairing prompt can appear. */
+    private fun openNotificationSettings() {
+        startFirstAvailable(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(android.net.Uri.fromParts("package", packageName, null)),
+        )
+    }
+
     private fun openWirelessDebugging() {
         val targeted = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
             putExtra(SETTINGS_FRAGMENT_ARG_KEY, WIRELESS_DEBUGGING_PREF_KEY)

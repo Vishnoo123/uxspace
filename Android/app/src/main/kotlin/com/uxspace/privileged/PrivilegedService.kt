@@ -299,6 +299,14 @@ object PrivilegedService {
         // (Samsung) where BT input attach disturbs USB hosts.
         if (hotkeyMonitoringRequested) installHotkeyListener()
         setState(State.READY)
+        wantedDisplayMode?.let {
+            Log.i(TAG, "replaying the display mode that was asked for while starting")
+            it()
+        }
+        wantedTaskBounds?.let {
+            Log.i(TAG, "replaying the panel claim that was asked for while starting")
+            it()
+        }
     }
 
     /**
@@ -395,11 +403,28 @@ object PrivilegedService {
      * request the display service is free to ignore, and on the glasses it is
      * ignored. Width 0 clears the request.
      */
+    /**
+     * The last display mode asked for, held so it can be asked for again once the
+     * helper is up.
+     *
+     * The request arrives during the panel's own startup, which is exactly when
+     * the helper is still discovering, so dropping it was the common case rather
+     * than the edge one. What it cost: switching the glasses into side-by-side
+     * left Android free to pick a mode for itself, and it picked 768x480 out of
+     * the panel's list. The picture was legible enough that the failure read as
+     * a rendering problem for two rounds of measurement.
+     */
+    @Volatile
+    private var wantedDisplayMode: (() -> Unit)? = null
+
     fun setPreferredDisplayMode(displayId: Int, width: Int, height: Int, refreshRate: Float) {
+        val request = { setPreferredDisplayMode(displayId, width, height, refreshRate) }
         val helper = service ?: run {
-            Log.w(TAG, "display mode ignored — helper not READY (state=$state)")
+            wantedDisplayMode = request
+            Log.i(TAG, "display mode held until the helper is ready (state=$state)")
             return
         }
+        wantedDisplayMode = null
         worker.execute {
             runCatching { helper.setPreferredDisplayMode(displayId, width, height, refreshRate) }
                 .onFailure { Log.w(TAG, "could not set the display mode", it) }
@@ -493,11 +518,35 @@ object PrivilegedService {
      * See the AIDL for why this needs shell uid: an app cannot resize its own
      * freeform task, and it cannot ask to be launched fullscreen either.
      */
-    fun resizeTask(taskId: Int, left: Int, top: Int, right: Int, bottom: Int) =
+    /**
+     * The last size asked for, held so it can be asked for again once the helper
+     * is up.
+     *
+     * Same failure as the display mode had, and it costs the same thing twice
+     * over. The workspace claims the panel while the display is being
+     * enumerated, which is exactly when the helper is still starting, so the
+     * request is dropped. What is left is an activity in a freeform window a
+     * few hundred pixels across in the middle of a 3840-pixel panel, with
+     * Android's wallpaper and taskbar around it. On a screen you wear that is
+     * not a cosmetic problem: the film is in the small window and the rest of
+     * your field of view is desktop.
+     */
+    @Volatile
+    private var wantedTaskBounds: (() -> Unit)? = null
+
+    fun resizeTask(taskId: Int, left: Int, top: Int, right: Int, bottom: Int) {
+        val request = { resizeTask(taskId, left, top, right, bottom) }
+        if (service == null) {
+            wantedTaskBounds = request
+            Log.i(TAG, "task bounds held until the helper is ready (state=$state)")
+            return
+        }
+        wantedTaskBounds = null
         onWorker {
             runCatching { service?.resizeTask(taskId, left, top, right, bottom) }
                 .onFailure { Log.w(TAG, "resizeTask failed", it) }
         }
+    }
 
     fun key(displayId: Int, keyCode: Int) = onWorker { service?.key(displayId, keyCode) }
 

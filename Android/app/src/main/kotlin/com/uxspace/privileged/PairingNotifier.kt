@@ -1,13 +1,17 @@
 package com.uxspace.privileged
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
 import com.uxspace.R
 
 /**
@@ -33,8 +37,25 @@ object PairingNotifier {
     /** Broadcast action [PairingInputReceiver] listens for. */
     const val ACTION_SUBMIT_CODE = "com.uxspace.privileged.SUBMIT_PAIRING_CODE"
 
-    /** Post the pairing notification. No-op if POST_NOTIFICATIONS is not granted. */
-    fun showPairingPrompt(context: Context) {
+    /**
+     * Posts the pairing notification, and says whether it got there.
+     *
+     * This notification is not a convenience — it is the only way to enter the
+     * code. Typing it into the app instead would mean leaving the Wireless
+     * Debugging dialog, and the moment that dialog closes the mDNS pairing
+     * service disappears with it. So the shade is pulled down *over* the still-
+     * open dialog and answered there.
+     *
+     * Which makes a refused notification permission a dead end rather than a
+     * degraded experience: the wizard goes on saying "type the code into the
+     * notification" and there is no notification, and nothing anywhere says
+     * why. It used to fail exactly that quietly — the post was wrapped in a
+     * `runCatching` that swallowed the refusal.
+     *
+     * Returns false when the notification could not be posted, so the caller
+     * can say so.
+     */
+    fun showPairingPrompt(context: Context): Boolean {
         ensureChannel(context)
         val remoteInput = RemoteInput.Builder(KEY_PAIRING_CODE)
             .setLabel(context.getString(R.string.privilege_pairing_hint))
@@ -69,10 +90,42 @@ object PairingNotifier {
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        val manager = NotificationManagerCompat.from(context)
+        // Both, because they fail differently: the runtime permission is
+        // refused on Android 13 and later, and notifications can be switched
+        // off for the app on any version.
+        val allowed = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!allowed || !manager.areNotificationsEnabled()) {
+            Log.w(TAG, "cannot post the pairing prompt — notifications are off for UxSpace")
+            return false
+        }
+        return runCatching {
+            manager.notify(NOTIFICATION_ID, notification)
+            true
+        }.getOrElse {
+            Log.w(TAG, "the pairing prompt was refused", it)
+            false
         }
     }
+
+    /**
+     * Whether a notification would get through, without posting one.
+     *
+     * Lets the wizard send someone to the right settings screen rather than to
+     * Wireless Debugging, which is where the pair step normally points and
+     * which would be no help at all when the obstacle is notifications.
+     */
+    fun canPost(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED &&
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    private const val TAG = "UxSpace/Pairing"
 
     /** Take the notification down — call when state moves out of NEEDS_PAIRING. */
     fun cancel(context: Context) {

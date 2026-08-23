@@ -39,6 +39,30 @@
             android:turnScreenOn="false"
             android:noHistory="false"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|uiMode|touchscreen" />
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboard|keyboardHidden|navigation|uiMode|touchscreen" >
+
+            <!--
+                The launcher of the glasses' display, not a window on it.
+
+                Android puts an extended desktop on an external display, with a
+                caption bar over every window and a taskbar under it. Those
+                belong to the shell, so nothing an app does to its own window
+                removes them: hiding system bars, declaring itself
+                non-resizeable, immersive policy control — all tried, none
+                worked, because they aim at the wrong owner.
+
+                SECONDARY_HOME is the documented way out. A home activity *is*
+                the display's surface rather than a guest on it, so there is no
+                desktop to decorate it, and a film gets all 1080 rows instead of
+                1050. The thirty rows are not cosmetic: the sphere is projected
+                for the full height, so losing them squashes everything drawn in
+                it by three per cent, which on a globe is unmistakable.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.SECONDARY_HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

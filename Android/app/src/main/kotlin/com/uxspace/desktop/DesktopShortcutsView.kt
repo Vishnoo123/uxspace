@@ -165,12 +165,21 @@ class DesktopShortcutsView(
         return null
     }
 
-    private fun iconBitmapFor(packageName: String): Bitmap {
-        val drawable = runCatching {
+    /**
+     * The icon for a shortcut, which for a video is not an app icon.
+     *
+     * A URL shortcut has no installed package behind it, so
+     * `getApplicationIcon` throws and the cell used to render empty. A blank
+     * square on a desktop reads as broken rather than as "a film".
+     */
+    private fun iconBitmapFor(packageName: String): Bitmap =
+        iconDrawableFor(packageName).toBitmap()
+
+    /** An installed app's icon, or the film reel when there is no app behind it. */
+    private fun iconDrawableFor(packageName: String): Drawable? =
+        runCatching {
             context.packageManager.getApplicationIcon(packageName)
-        }.getOrNull()
-        return drawable.toBitmap()
-    }
+        }.getOrNull() ?: context.getDrawable(com.uxspace.R.drawable.ic_film_reel)
 
     private fun Drawable?.toBitmap(): Bitmap {
         if (this is BitmapDrawable) bitmap?.let { return it }
@@ -193,11 +202,12 @@ class DesktopShortcutsView(
         setPadding(dp(4), dp(6), dp(4), dp(6))
         addView(
             ImageView(context).apply {
-                setImageDrawable(
-                    runCatching {
-                        context.packageManager.getApplicationIcon(shortcut.packageName)
-                    }.getOrNull(),
-                )
+                // Through the same fallback the drag preview uses. Asking the
+                // package manager directly and accepting null is why a video
+                // shortcut rendered as a bare label: there is no installed
+                // package behind a URL, so the lookup fails and nothing was
+                // drawn.
+                setImageDrawable(iconDrawableFor(shortcut.packageName))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             },
             LayoutParams(dp(ICON_PX_DP), dp(ICON_PX_DP)),
@@ -216,9 +226,18 @@ class DesktopShortcutsView(
             LayoutParams(MATCH, WRAP).apply { topMargin = dp(2) },
         )
         setOnClickListener {
-            WorkspaceController.launchApp(
-                shortcut.packageName, shortcut.activityName, shortcut.label,
-            )
+            val uri = shortcut.uri
+            if (uri != null) {
+                // Straight into the sphere. Not through a file manager, not
+                // through a download: the player takes the address and starts
+                // reading, and the panel switches itself once the file says
+                // what it is.
+                WorkspaceController.openPanoramaUrl(uri, shortcut.label)
+            } else {
+                WorkspaceController.launchApp(
+                    shortcut.packageName, shortcut.activityName, shortcut.label,
+                )
+            }
         }
     }
 

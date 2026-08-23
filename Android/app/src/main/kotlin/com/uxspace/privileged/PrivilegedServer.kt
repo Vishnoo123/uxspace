@@ -23,6 +23,7 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
+import android.annotation.SuppressLint
 
 /**
  * UxSpace's shell-uid privileged helper — runs `am` / `input`, creates the workspace's
@@ -81,6 +82,11 @@ class PrivilegedServer() : IPrivilegedService.Stub() {
             return -1
         }
         return try {
+            // The flags include VIRTUAL_DISPLAY_FLAG_TRUSTED, which is hidden
+            // API and therefore not in the set lint checks against. Being able
+            // to pass it is the entire reason this helper runs under the shell
+            // uid — an untrusted virtual display cannot host the workspace.
+            @SuppressLint("WrongConstant")
             val display = displayManager.createVirtualDisplay(
                 name, width, height, densityDpi, surface, TRUSTED_DISPLAY_FLAGS,
             )

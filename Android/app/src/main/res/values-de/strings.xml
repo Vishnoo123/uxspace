@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  German. The product name stays as it is; everything else is translated rather
+  than transliterated, so "Flick sensitivity" becomes what a German speaker
+  would actually call it and not a word-for-word rendering that reads like a
+  machine wrote it.
+
+  Two terms are deliberately kept English because that is what the Android
+  settings screens the user is being sent to actually say: "Wireless Debugging"
+  appears as "Drahtloses Debugging" on a German phone, so that one is
+  translated, but "Build-Nummer" and "Entwickleroptionen" are quoted exactly as
+  Android spells them — an instruction that names a menu item has to name the
+  one the person will see.
+-->
+<resources>
+    <string name="app_name">UxSpace</string>
+    <string name="workspace_title">UxSpace-Arbeitsfläche</string>
+    <string name="apps_header">Installierte Apps</string>
+    <string name="capture_button">Arbeitsfläche aufnehmen</string>
+    <string name="keyboard_hint">Tippen — Tasten gehen an die aktive App</string>
+
+    <string name="privilege_title_unsupported">UxSpace läuft hier nicht</string>
+    <string name="privilege_title_dev_options">Entwickleroptionen freischalten</string>
+    <string name="privilege_title_wireless_debugging">Drahtloses Debugging einschalten</string>
+    <string name="privilege_title_pair">UxSpace mit diesem Telefon koppeln</string>
+    <string name="privilege_title_working">Wird eingerichtet…</string>
+    <string name="privilege_msg_unsupported">Benötigt Android 11 oder neuer. UxSpace startet einen Helfer mit Shell-Rechten über drahtloses Debugging — das gibt es erst ab Android 11.</string>
+    <string name="privilege_msg_dev_options">Einstellungen → Über das Telefon → Softwareinformationen öffnen und siebenmal auf „Build-Nummer“ tippen, bis die Freischaltung der Entwickleroptionen bestätigt wird. Danach hierher zurückkehren.</string>
+    <string name="privilege_msg_wireless_debugging">Drahtloses Debugging in den Entwickleroptionen einschalten und zurückkehren — UxSpace verbindet sich von selbst.</string>
+    <string name="privilege_msg_pair">Drahtloses Debugging öffnen und auf „Gerät mit Kopplungscode koppeln“ tippen. Den Kopplungsdialog offen lassen, die Benachrichtigungsleiste darüber herunterziehen und den sechsstelligen Code in die Benachrichtigung von UxSpace eintippen.</string>
+    <string name="privilege_msg_discovering">Der lokale ADB-Dienst wird gesucht…</string>
+    <string name="privilege_msg_connecting">Verbindung zum lokalen ADB-Dienst…</string>
+    <string name="privilege_msg_starting">Der Helfer wird gestartet…</string>
+    <string name="privilege_pair_failed">Kopplung fehlgeschlagen — Code prüfen und sicherstellen, dass der Kopplungsdialog noch offen ist, dann erneut versuchen.</string>
+    <string name="privilege_action_open_about">Über das Telefon öffnen</string>
+    <string name="privilege_action_open_wireless_debugging">Drahtloses Debugging öffnen</string>
+    <string name="privilege_action_pair">Koppeln</string>
+    <string name="privilege_pairing_hint">Sechsstelliger Kopplungscode</string>
+    <string name="privilege_notification_channel">UxSpace-Kopplung</string>
+    <string name="privilege_notification_channel_desc">Ermöglicht die Eingabe des Kopplungscodes direkt aus der Benachrichtigungsleiste.</string>
+    <string name="privilege_notification_title">UxSpace-Kopplung</string>
+    <string name="privilege_notification_text">Den sechsstelligen Code aus dem Kopplungsdialog eintippen. Die Benachrichtigungsleiste über den Dialog ziehen und hier antworten — UxSpace koppelt, während der Dialog noch offen ist.</string>
+
+    <string name="waiting_for_glasses">VITURE-Brille oder einen externen Bildschirm anschließen, um zu beginnen.</string>
+    <string name="status_ready">Brille verbunden — Apps antippen, um Bildschirme hinzuzufügen (bis zu drei).</string>
+    <string name="accessibility_service_description">Erlaubt UxSpace, die Telefontastatur zu öffnen, wenn in der Brille ein Textfeld angetippt wird — so lässt sich vom Telefon aus schreiben.</string>
+    <string name="accessibility_setup_title">Schreiben in Apps aktivieren</string>
+    <string name="accessibility_setup_msg">Den Bedienungshilfen-Dienst von UxSpace einschalten, damit die Telefontastatur automatisch erscheint, sobald in der Brille ein Textfeld angetippt wird.</string>
+    <string name="accessibility_setup_action">Bedienungshilfen öffnen</string>
+    <string name="phone_screen_blanked">UxSpace — antippen, um das Telefon zu wecken</string>
+
+    <!-- Arbeitsflächen-Einstellungen und Tonfeld. -->
+    <string name="ui_main_screen">Hauptbildschirm</string>
+    <string name="ui_wallpaper">Hintergrundbild</string>
+    <string name="ui_placement">Anordnung</string>
+    <string name="ui_cursor">Zeiger</string>
+    <string name="ui_sensitivity">Empfindlichkeit</string>
+    <string name="ui_idle_hide">Ausblenden bei Ruhe</string>
+    <string name="ui_scrolling">Scrollen</string>
+    <string name="ui_scroll_speed">Scrollgeschwindigkeit</string>
+    <string name="ui_flick_sensitivity">Wischempfindlichkeit</string>
+    <string name="ui_gestures">Gesten</string>
+    <string name="ui_long_press">Langes Drücken</string>
+    <string name="ui_two_finger_pinch_zoom">Zwei-Finger-Zoom</string>
+    <string name="ui_view_mode">Ansichtsmodus</string>
+    <string name="ui_workspace_zoom">Zoom der Arbeitsfläche</string>
+    <string name="ui_render_band">Sichtband</string>
+    <string name="ui_behaviour">Verhalten</string>
+    <string name="ui_auto_recenter_on_unlock">Beim Entsperren neu zentrieren</string>
+    <string name="ui_6dof_head_tracking_positional_parallax_appli">6DOF-Kopfverfolgung — Parallaxe durch Kopfbewegung (wirkt nach dem Neuverbinden)</string>
+    <string name="ui_stacking">Stapeln</string>
+    <string name="ui_max_windows_per_slot">Fenster je Platz</string>
+    <string name="ui_app_display">App-Darstellung</string>
+    <string name="ui_window_dpi">Fenster-DPI</string>
+    <string name="ui_interaction">Bedienung</string>
+    <string name="ui_snap_zones_drag_to_edge">Einrastzonen (an den Rand ziehen)</string>
+    <string name="ui_resize_handles">Griffe zum Größenändern</string>
+    <string name="ui_behavior">Verhalten</string>
+    <string name="ui_auto_hide">Automatisch ausblenden</string>
+    <string name="ui_tray_indicators">Anzeigen in der Leiste</string>
+    <string name="ui_clock">Uhr</string>
+    <string name="ui_battery">Akku</string>
+    <string name="ui_volume">Lautstärke</string>
+    <string name="ui_clock_format">Uhrzeitformat</string>
+    <string name="ui_show_date">Datum anzeigen</string>
+    <string name="ui_snapshot">Momentaufnahme</string>
+    <string name="ui_recording">Aufzeichnung</string>
+    <string name="ui_frame_interval">Bildabstand</string>
+    <string name="ui_annotate_captures_with_debug_overlay">Aufnahmen mit Diagnose-Einblendung versehen</string>
+    <string name="ui_phone">Telefon</string>
+    <string name="ui_also_blank_the_phone_screen_loses_the_trackp">Telefonbildschirm mit abdunkeln (das Touchpad entfällt dann)</string>
+    <string name="ui_now_playing">Aktuelle Wiedergabe</string>
+    <string name="ui_view">Ansicht</string>
+    <string name="ui_zoom">Zoom</string>
+    <string name="ui_video_replaces_the_workspace">Video ersetzt die Arbeitsfläche</string>
+    <string name="ui_stereo_3d">Stereo-3D</string>
+    <string name="ui_side_by_side_3d">Side-by-Side-3D</string>
+    <string name="ui_eye_separation">Augenabstand</string>
+    <string name="ui_frame_packing">Bildaufteilung</string>
+    <string name="ui_coverage">Abdeckung</string>
+    <string name="ui_library">Mediathek</string>
+    <string name="ui_no_videos_on_this_phone_yet">Auf diesem Telefon sind noch keine Videos.</string>
+    <string name="ui_helper_status">Status des Helfers</string>
+    <string name="ui_actions">Aktionen</string>
+    <string name="ui_build">Version</string>
+    <string name="ui_maintenance">Wartung</string>
+    <string name="ui_active_output">Aktive Ausgabe</string>
+    <string name="ui_available_outputs">Verfügbare Ausgaben</string>
+    <string name="privilege_msg_notifications_off">Zum Koppeln muss UxSpace eine Benachrichtigung anzeigen dürfen, und Benachrichtigungen sind für die App abgeschaltet. Der Code muss eingetippt werden, während der Kopplungsdialog noch offen ist — und nur die Benachrichtigungsleiste lässt sich darüberziehen. Einen anderen Weg gibt es nicht. Benachrichtigungen einschalten und zurückkommen.</string>
+    <string name="privilege_action_open_notification_settings">Benachrichtigungen öffnen</string>
+    <string name="ui_licences">Open-Source-Lizenzen</string>
+</resources>

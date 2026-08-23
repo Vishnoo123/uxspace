@@ -69,10 +69,10 @@ class AudioPanelView(context: Context) : LinearLayout(context) {
 
         addView(buildVolumeRow())
         addView(spacer(dp(18)))
-        addView(sectionLabel("Active output"))
+        addView(sectionLabel(context.getString(R.string.ui_active_output)))
         addView(buildActiveRow())
         addView(spacer(dp(18)))
-        addView(sectionLabel("Available outputs"))
+        addView(sectionLabel(context.getString(R.string.ui_available_outputs)))
         deviceList = LinearLayout(context).apply { orientation = VERTICAL }
         addView(deviceList)
         addView(spacer(dp(14)))

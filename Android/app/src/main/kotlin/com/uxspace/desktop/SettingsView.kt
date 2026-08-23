@@ -23,6 +23,7 @@ import android.widget.Toast
 import com.uxspace.glasses.NativeGlasses
 import com.uxspace.spatial.Layout
 import com.uxspace.spatial.PanoramaCatalogue
+import com.uxspace.R
 import com.uxspace.spatial.PanoramaLayer
 import com.uxspace.spatial.WorkspaceController
 import com.uxspace.spatial.WorkspaceRenderer.ViewMode
@@ -254,7 +255,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         val mainButtons: Map<Int, RadioButton>
         if (layout.screens.size > 1) {
             container.addView(spacer(dp(8)))
-            container.addView(subLabel("Main screen"))
+            container.addView(subLabel(context.getString(R.string.ui_main_screen)))
             val rg = RadioGroup(context).apply { orientation = HORIZONTAL }
             val map = mutableMapOf<Int, RadioButton>()
             val current = WorkspaceSettings.mainScreenFor(layout)
@@ -344,7 +345,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
 
     private fun buildDesktopRow(deskIdx: Int): View {
         val container = LinearLayout(context).apply { orientation = VERTICAL }
-        container.addView(subLabel("Wallpaper"))
+        container.addView(subLabel(context.getString(R.string.ui_wallpaper)))
 
         val thumbStrip = LinearLayout(context).apply { orientation = HORIZONTAL }
         val thumbs = mutableMapOf<String, View>()
@@ -382,7 +383,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         container.addView(scroll, LayoutParams(MATCH, WRAP))
         container.addView(spacer(dp(10)))
 
-        container.addView(subLabel("Placement"))
+        container.addView(subLabel(context.getString(R.string.ui_placement)))
         val placement = LinearLayout(context).apply { orientation = HORIZONTAL }
         val modeButtons = mutableMapOf<PlacementMode, TextView>()
         PlacementMode.values().forEachIndexed { i, mode ->
@@ -483,10 +484,10 @@ class SettingsView(context: Context) : LinearLayout(context) {
      */
     private fun buildInputTab(): View = LinearLayout(context).apply {
         orientation = VERTICAL
-        addView(sectionLabel("Cursor"))
+        addView(sectionLabel(context.getString(R.string.ui_cursor)))
         addView(
             tunedSliderRow(
-                label = "Sensitivity",
+                label = context.getString(R.string.ui_sensitivity),
                 min = 0.25f, max = 3.0f,
                 current = WorkspaceSettings.cursorSensitivity(),
                 format = { "${(it * 100).toInt()}%" },
@@ -494,7 +495,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(
             tunedSliderRow(
-                label = "Idle hide",
+                label = context.getString(R.string.ui_idle_hide),
                 min = 1f, max = 30f,
                 current = WorkspaceSettings.cursorIdleSeconds().toFloat(),
                 format = { "${it.toInt()} s" },
@@ -502,10 +503,10 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Scrolling"))
+        addView(sectionLabel(context.getString(R.string.ui_scrolling)))
         addView(
             tunedSliderRow(
-                label = "Scroll speed",
+                label = context.getString(R.string.ui_scroll_speed),
                 min = 2f, max = 36f,
                 current = WorkspaceSettings.scrollSensitivity(),
                 format = { "${"%.1f".format(it / 12f)}×" },
@@ -513,7 +514,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(
             tunedSliderRow(
-                label = "Flick sensitivity",
+                label = context.getString(R.string.ui_flick_sensitivity),
                 min = 0.002f, max = 0.04f,
                 current = WorkspaceSettings.flickSensitivity(),
                 format = { "${"%.1f".format(it / 0.01f)}×" },
@@ -521,10 +522,10 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Gestures"))
+        addView(sectionLabel(context.getString(R.string.ui_gestures)))
         addView(
             tunedSliderRow(
-                label = "Long-press",
+                label = context.getString(R.string.ui_long_press),
                 min = 200f, max = 1500f,
                 current = WorkspaceSettings.longPressMs().toFloat(),
                 format = { "${it.toInt()} ms" },
@@ -532,7 +533,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(
             backedToggleRow(
-                label = "Two-finger pinch zoom",
+                label = context.getString(R.string.ui_two_finger_pinch_zoom),
                 current = WorkspaceSettings.pinchEnabled(),
             ) { WorkspaceSettings.setPinchEnabled(it) },
         )
@@ -559,11 +560,11 @@ class SettingsView(context: Context) : LinearLayout(context) {
         val modeRow = LinearLayout(context).apply { orientation = HORIZONTAL }
         modeRow.addView(viewModePinned, weightedLp().apply { marginEnd = dp(8) })
         modeRow.addView(viewModeFree, weightedLp())
-        addView(sectionLabel("View mode"))
+        addView(sectionLabel(context.getString(R.string.ui_view_mode)))
         addView(modeRow)
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Workspace zoom"))
+        addView(sectionLabel(context.getString(R.string.ui_workspace_zoom)))
         zoomLabel = TextView(context).apply {
             setTextColor(LABEL_COLOR)
             textSize = 13f
@@ -583,7 +584,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(zoomRow)
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Render band"))
+        addView(sectionLabel(context.getString(R.string.ui_render_band)))
         bandValue = TextView(context).apply {
             setTextColor(LABEL_COLOR)
             textSize = 13f
@@ -610,16 +611,16 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(bandRow)
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Behaviour"))
+        addView(sectionLabel(context.getString(R.string.ui_behaviour)))
         addView(
             backedToggleRow(
-                label = "Auto-recenter on unlock",
+                label = context.getString(R.string.ui_auto_recenter_on_unlock),
                 current = WorkspaceSettings.autoRecenterOnUnlock(),
             ) { WorkspaceSettings.setAutoRecenterOnUnlock(it) },
         )
         addView(
             backedToggleRow(
-                label = "6DOF head tracking — positional parallax (applies on reconnect)",
+                label = context.getString(R.string.ui_6dof_head_tracking_positional_parallax_appli),
                 current = WorkspaceSettings.carina6Dof(),
             ) { WorkspaceSettings.setCarina6Dof(it) },
         )
@@ -655,10 +656,10 @@ class SettingsView(context: Context) : LinearLayout(context) {
 
     private fun buildWindowsTab(): View = LinearLayout(context).apply {
         orientation = VERTICAL
-        addView(sectionLabel("Stacking"))
+        addView(sectionLabel(context.getString(R.string.ui_stacking)))
         addView(
             tunedSliderRow(
-                label = "Max windows per slot",
+                label = context.getString(R.string.ui_max_windows_per_slot),
                 min = 1f, max = 10f,
                 current = WorkspaceSettings.maxWindowsPerSlot().toFloat(),
                 format = { it.toInt().toString() },
@@ -666,10 +667,10 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("App display"))
+        addView(sectionLabel(context.getString(R.string.ui_app_display)))
         addView(
             tunedSliderRow(
-                label = "Window DPI",
+                label = context.getString(R.string.ui_window_dpi),
                 min = WorkspaceSettings.APP_DISPLAY_DPI_MIN.toFloat(),
                 max = WorkspaceSettings.APP_DISPLAY_DPI_MAX.toFloat(),
                 current = WorkspaceSettings.appDisplayDpi().toFloat(),
@@ -686,16 +687,16 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Interaction"))
+        addView(sectionLabel(context.getString(R.string.ui_interaction)))
         addView(
             backedToggleRow(
-                label = "Snap zones (drag to edge)",
+                label = context.getString(R.string.ui_snap_zones_drag_to_edge),
                 current = WorkspaceSettings.snapZonesEnabled(),
             ) { WorkspaceSettings.setSnapZonesEnabled(it) },
         )
         addView(
             backedToggleRow(
-                label = "Resize handles",
+                label = context.getString(R.string.ui_resize_handles),
                 current = WorkspaceSettings.resizeHandlesEnabled(),
             ) { WorkspaceSettings.setResizeHandlesEnabled(it) },
         )
@@ -714,37 +715,37 @@ class SettingsView(context: Context) : LinearLayout(context) {
 
     private fun buildTaskbarTab(): View = LinearLayout(context).apply {
         orientation = VERTICAL
-        addView(sectionLabel("Behavior"))
+        addView(sectionLabel(context.getString(R.string.ui_behavior)))
         addView(
             backedToggleRow(
-                label = "Auto-hide",
+                label = context.getString(R.string.ui_auto_hide),
                 current = WorkspaceSettings.taskbarAutoHide(),
             ) { WorkspaceSettings.setTaskbarAutoHide(it) },
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Tray indicators"))
+        addView(sectionLabel(context.getString(R.string.ui_tray_indicators)))
         addView(
             backedToggleRow(
-                label = "Clock",
+                label = context.getString(R.string.ui_clock),
                 current = WorkspaceSettings.showTaskbarClock(),
             ) { WorkspaceSettings.setShowTaskbarClock(it) },
         )
         addView(
             backedToggleRow(
-                label = "Battery",
+                label = context.getString(R.string.ui_battery),
                 current = WorkspaceSettings.showTaskbarBattery(),
             ) { WorkspaceSettings.setShowTaskbarBattery(it) },
         )
         addView(
             backedToggleRow(
-                label = "Volume",
+                label = context.getString(R.string.ui_volume),
                 current = WorkspaceSettings.showTaskbarVolume(),
             ) { WorkspaceSettings.setShowTaskbarVolume(it) },
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Clock format"))
+        addView(sectionLabel(context.getString(R.string.ui_clock_format)))
         val clockRow = LinearLayout(context).apply { orientation = HORIZONTAL }
         val twelveBtn = pillButton("12h") {
             WorkspaceSettings.setClockUse24h(false)
@@ -761,7 +762,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(spacer(dp(8)))
         addView(
             backedToggleRow(
-                label = "Show date",
+                label = context.getString(R.string.ui_show_date),
                 current = WorkspaceSettings.showTaskbarDate(),
             ) { WorkspaceSettings.setShowTaskbarDate(it) },
         )
@@ -780,7 +781,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
 
     private fun buildCaptureTab(): View = LinearLayout(context).apply {
         orientation = VERTICAL
-        addView(sectionLabel("Snapshot"))
+        addView(sectionLabel(context.getString(R.string.ui_snapshot)))
         val snapRow = LinearLayout(context).apply { orientation = HORIZONTAL }
         snapRow.addView(pillButton("Capture now") { WorkspaceController.capture() }, weightedLp().apply { marginEnd = dp(8) })
         recordingButton = pillButton("Record") {
@@ -791,10 +792,10 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(snapRow)
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Recording"))
+        addView(sectionLabel(context.getString(R.string.ui_recording)))
         addView(
             tunedSliderRow(
-                label = "Frame interval",
+                label = context.getString(R.string.ui_frame_interval),
                 min = 1f, max = 60f,
                 current = WorkspaceSettings.recordingFrameInterval().toFloat(),
                 format = { "every ${it.toInt()}" },
@@ -802,13 +803,13 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(
             backedToggleRow(
-                label = "Annotate captures with debug overlay",
+                label = context.getString(R.string.ui_annotate_captures_with_debug_overlay),
                 current = WorkspaceSettings.captureDebugOverlay(),
             ) { WorkspaceSettings.setCaptureDebugOverlay(it) },
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Phone"))
+        addView(sectionLabel(context.getString(R.string.ui_phone)))
         addView(
             subLabel(
                 "The phone's screen never sleeps while the glasses are connected — sleeping " +
@@ -819,7 +820,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(
             backedToggleRow(
-                label = "Also blank the phone screen (loses the trackpad)",
+                label = context.getString(R.string.ui_also_blank_the_phone_screen_loses_the_trackp),
                 current = WorkspaceSettings.blankPhoneScreen(),
             ) { WorkspaceSettings.setBlankPhoneScreen(it) },
         )
@@ -849,7 +850,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
     private fun buildImmersionTab(): View = LinearLayout(context).apply {
         orientation = VERTICAL
 
-        addView(sectionLabel("Now playing"))
+        addView(sectionLabel(context.getString(R.string.ui_now_playing)))
         val status = TextView(context).apply {
             textSize = 13f
             setTextColor(LABEL_COLOR)
@@ -879,24 +880,30 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(transport)
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("View"))
+        addView(sectionLabel(context.getString(R.string.ui_view)))
         addView(
             tunedSliderRow(
-                label = "Zoom",
+                label = context.getString(R.string.ui_zoom),
                 min = 0.5f, max = 4f,
                 current = WorkspaceController.panoramaZoom,
                 format = { "%.1f×".format(it) },
-            ) { WorkspaceController.setPanoramaZoom(it) },
+            ) {
+                WorkspaceController.setPanoramaZoom(it)
+                WorkspaceSettings.setPanoramaZoom(it)
+            },
         )
         addView(
             backedToggleRow(
-                label = "Video replaces the workspace",
+                label = context.getString(R.string.ui_video_replaces_the_workspace),
                 current = WorkspaceController.isPanoramaImmersive,
-            ) { WorkspaceController.setPanoramaImmersive(it) },
+            ) {
+                WorkspaceController.setPanoramaImmersive(it)
+                WorkspaceSettings.setPanoramaImmersive(it)
+            },
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Stereo 3D"))
+        addView(sectionLabel(context.getString(R.string.ui_stereo_3d)))
         addView(
             subLabel(
                 "Renders a separate image per eye and switches the glasses to their " +
@@ -906,21 +913,27 @@ class SettingsView(context: Context) : LinearLayout(context) {
         )
         addView(
             backedToggleRow(
-                label = "Side-by-side 3D",
+                label = context.getString(R.string.ui_side_by_side_3d),
                 current = WorkspaceController.isStereo,
-            ) { WorkspaceController.setStereo(it) },
+            ) {
+                WorkspaceController.setStereo(it)
+                WorkspaceSettings.setStereoEnabled(it)
+            },
         )
         addView(
             tunedSliderRow(
-                label = "Eye separation",
+                label = context.getString(R.string.ui_eye_separation),
                 min = 52f, max = 78f,
                 current = WorkspaceController.ipdMillimetres,
                 format = { "%.0f mm".format(it) },
-            ) { WorkspaceController.setIpdMillimetres(it) },
+            ) {
+                WorkspaceController.setIpdMillimetres(it)
+                WorkspaceSettings.setIpdMillimetres(it)
+            },
         )
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Frame packing"))
+        addView(sectionLabel(context.getString(R.string.ui_frame_packing)))
         addView(
             subLabel(
                 "Guessed from the file name and the frame shape. Override it if a 3D " +
@@ -941,7 +954,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(packing)
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Coverage"))
+        addView(sectionLabel(context.getString(R.string.ui_coverage)))
         addView(
             subLabel(
                 "Most video is an ordinary picture and belongs on a screen. A sphere " +
@@ -964,7 +977,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         addView(coverage)
         addView(spacer(dp(14)))
 
-        addView(sectionLabel("Library"))
+        addView(sectionLabel(context.getString(R.string.ui_library)))
         val local = PanoramaCatalogue.localVideos(context)
         if (local.isEmpty() && !PanoramaCatalogue.canReadLocalVideos(context)) {
             addView(
@@ -974,7 +987,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
                 ),
             )
         } else if (local.isEmpty()) {
-            addView(subLabel("No videos on this phone yet."))
+            addView(subLabel(context.getString(R.string.ui_no_videos_on_this_phone_yet)))
         }
         (local + PanoramaCatalogue.demos).forEach { source ->
             addView(buildPanoramaRow(source))
@@ -1048,7 +1061,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
 
     private fun buildPrivilegedTab(): View = LinearLayout(context).apply {
         orientation = VERTICAL
-        addView(sectionLabel("Helper status"))
+        addView(sectionLabel(context.getString(R.string.ui_helper_status)))
         helperStatusLabel = TextView(context).apply {
             text = com.uxspace.privileged.PrivilegedService.state.name
             setTextColor(LABEL_COLOR)
@@ -1057,7 +1070,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
         }
         addView(helperStatusLabel)
         addView(spacer(dp(14)))
-        addView(sectionLabel("Actions"))
+        addView(sectionLabel(context.getString(R.string.ui_actions)))
         addView(
             pillButton("Restart helper") {
                 // ensureRunning is idempotent — when the helper is already up it just
@@ -1089,7 +1102,7 @@ class SettingsView(context: Context) : LinearLayout(context) {
 
     private fun buildAboutTab(): View = LinearLayout(context).apply {
         orientation = VERTICAL
-        addView(sectionLabel("Build"))
+        addView(sectionLabel(context.getString(R.string.ui_build)))
         addView(
             TextView(context).apply {
                 text = aboutText()
@@ -1098,7 +1111,17 @@ class SettingsView(context: Context) : LinearLayout(context) {
             },
         )
         addView(spacer(dp(14)))
-        addView(sectionLabel("Maintenance"))
+        addView(sectionLabel(context.getString(R.string.ui_licences)))
+        addView(
+            TextView(context).apply {
+                text = licenceText()
+                textSize = 11f
+                setTextColor(LABEL_COLOR)
+                setLineSpacing(0f, 1.25f)
+            },
+        )
+        addView(spacer(dp(14)))
+        addView(sectionLabel(context.getString(R.string.ui_maintenance)))
         // Two-tap confirm: first tap arms, second tap within ARM_MS commits. Keeps the
         // panel inside its modal box (no popup dialogs).
         var armed = false
@@ -1133,8 +1156,50 @@ class SettingsView(context: Context) : LinearLayout(context) {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         val time = java.text.SimpleDateFormat("MMM d  HH:mm:ss", java.util.Locale.getDefault())
             .format(java.util.Date(info.lastUpdateTime))
-        "UxSpace build $time"
+        // The version, not just the timestamp. A build time answers "is this
+        // the one I just installed"; a version answers "which one is this" —
+        // which is the question anyone reporting a problem is being asked.
+        "UxSpace ${info.versionName} (${versionCodeOf(info)})\n$time"
     }.getOrDefault("UxSpace")
+
+    private fun versionCodeOf(info: android.content.pm.PackageInfo): Long =
+        info.longVersionCode
+
+    /**
+     * What ships in the APK, and under what terms.
+     *
+     * Taken from the generated bill of materials rather than from memory —
+     * `tools/make_sbom.py` resolves the actual dependency graph of both the
+     * Gradle build and the Rust driver. The first version of this list was
+     * written by hand and left out the one component that carries an
+     * obligation.
+     *
+     * Two entries needed checking at the source, and both could have gone the
+     * other way. sun-security-android declares GPL-2.0, which taken at face
+     * value would make the whole application GPL — its source carries the
+     * OpenJDK Classpath Exception, which permits linking under any terms.
+     * libadb-android is dual licensed and is used here under Apache-2.0.
+     *
+     * spake2-android is the one with a real obligation: LGPL-3.0, and it is in
+     * the APK as `libspake2.so`. It arrives through libadb-android and does the
+     * SPAKE2 key exchange that the six-digit pairing code *is* — without it
+     * there is no pairing, no helper, and no app. It ships as its own shared
+     * library, which is what the LGPL asks for, and the notice below is the
+     * rest of what it asks for.
+     */
+    private fun licenceText(): String = listOf(
+        "AndroidX, Media3/ExoPlayer, kotlinx.coroutines — Apache-2.0",
+        "OkHttp, Conscrypt, Bouncy Castle — Apache-2.0 / MIT",
+        "libadb-android — Apache-2.0 (dual licensed with GPL-3.0-or-later)",
+        "sun-security-android — GPL-2.0 with Classpath Exception",
+        "spake2-android — LGPL-3.0-only, shipped as libspake2.so;",
+        "    source: github.com/MuntashirAkon/spake2-java",
+        "glam, miniz_oxide, adler2 — MIT / Apache-2.0 / Zlib / 0BSD",
+        "viture-v2 driver — MIT",
+        "",
+        "Full inventory: uxspace-bom.json (CycloneDX 1.6) and",
+        "uxspace-bom.spdx.json (SPDX-2.3), published with each release.",
+    ).joinToString("\n")
 
     // endregion
 

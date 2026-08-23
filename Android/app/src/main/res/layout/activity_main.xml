@@ -263,33 +263,33 @@
                 <ImageButton
                     android:id="@+id/rewindButton"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="96dp"
                     android:layout_weight="1"
-                    android:background="?android:attr/selectableItemBackground"
+                    android:background="@drawable/bg_control_button"
                     android:contentDescription="Back ten seconds"
-                    android:padding="12dp"
+                    android:padding="20dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_rewind" />
 
                 <ImageButton
                     android:id="@+id/playPauseButton"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="96dp"
                     android:layout_weight="1"
-                    android:background="?android:attr/selectableItemBackground"
+                    android:background="@drawable/bg_control_button"
                     android:contentDescription="Play or pause"
-                    android:padding="12dp"
+                    android:padding="20dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_pause" />
 
                 <ImageButton
                     android:id="@+id/forwardButton"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="96dp"
                     android:layout_weight="1"
-                    android:background="?android:attr/selectableItemBackground"
+                    android:background="@drawable/bg_control_button"
                     android:contentDescription="Forward ten seconds"
-                    android:padding="12dp"
+                    android:padding="20dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_forward" />
 
@@ -318,13 +318,24 @@
                 <ImageButton
                     android:id="@+id/recentreButton"
                     android:layout_width="0dp"
-                    android:layout_height="52dp"
+                    android:layout_height="96dp"
                     android:layout_weight="1"
-                    android:background="?android:attr/selectableItemBackground"
+                    android:background="@drawable/bg_control_button"
                     android:contentDescription="Bring the picture back in front"
-                    android:padding="12dp"
+                    android:padding="20dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_recenter" />
+
+                <ImageButton
+                    android:id="@+id/closePanoramaButton"
+                    android:layout_width="0dp"
+                    android:layout_height="96dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_control_button"
+                    android:contentDescription="Back to the workspace"
+                    android:padding="20dp"
+                    android:scaleType="fitCenter"
+                    android:src="@android:drawable/ic_menu_close_clear_cancel" />
 
                 <ImageButton
                     android:id="@+id/levelSphereButton"

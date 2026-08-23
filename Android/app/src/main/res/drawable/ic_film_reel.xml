@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A film reel, for shortcuts that open a video rather than launch an app.
+
+    Drawn rather than borrowed: a URL shortcut has no package to take an icon
+    from, so `getApplicationIcon` returns nothing and the cell came up blank.
+    A blank square on a desktop is indistinguishable from a broken one.
+
+    The shape is the obvious one — a hub, four spokes and the sprocket holes
+    down one side — because it has to read at 44 pixels from across a room,
+    through optics fifty degrees wide.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48"
+    android:tint="#FFE7ECF5">
+
+    <!-- The reel body. -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M18,4a14,14 0 1,0 0.01,0zM18,10.5a3.5,3.5 0 1,1 -0.01,0zM10.5,18a3.5,3.5 0 1,1 -0.01,0zM25.5,18a3.5,3.5 0 1,1 -0.01,0zM18,25.5a3.5,3.5 0 1,1 -0.01,0z" />
+
+    <!-- The strip running out of it, with sprocket holes along the top. -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M20,32h24a2,2 0 0,1 2,2v10a2,2 0 0,1 -2,2h-24a2,2 0 0,1 -2,-2v-10a2,2 0 0,1 2,-2zM22,35h3v2h-3zM28,35h3v2h-3zM34,35h3v2h-3zM40,35h3v2h-3zM22,41h3v2h-3zM28,41h3v2h-3zM34,41h3v2h-3zM40,41h3v2h-3z" />
+</vector>

@@ -86,7 +86,6 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
-      - uses: android-actions/setup-android@v3
         with:
           packages: ''
       - run: sdkmanager --install "ndk;30.0.14904198" "cmake;4.1.2"

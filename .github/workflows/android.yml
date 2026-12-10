@@ -38,6 +38,8 @@ jobs:
           java-version: "21"
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       - name: Install the pinned NDK and CMake
         run: sdkmanager --install "ndk;30.0.14904198" "cmake;4.1.2"
